@@ -13,11 +13,17 @@
     "demo:credential-compromise": "tsx src/demo/credential-compromise.ts"
   },
   "dependencies": {
+    "@siem/archive": "0.1.0",
     "@siem/broker": "0.1.0",
     "@siem/config": "0.1.0",
     "@siem/database": "0.1.0",
+    "@siem/event-schema": "0.1.0",
     "@siem/logger": "0.1.0",
-    "dotenv": "^16.5.0"
+    "@siem/normalization": "0.1.0",
+    "@siem/parsers": "0.1.0",
+    "@siem/redaction": "0.1.0",
+    "dotenv": "^16.5.0",
+    "drizzle-orm": "^0.36.0"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",

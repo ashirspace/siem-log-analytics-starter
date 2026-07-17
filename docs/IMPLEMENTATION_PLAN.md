@@ -209,6 +209,10 @@ this plan will not state resource numbers as fact until measured.
 - [x] Phase 1 — foundation (monorepo, config, logger, Postgres, NATS, Docker lite skeleton) —
       verified via live `docker compose --profile lite up --build`, migrations applied, seed
       run, restart-persistence confirmed. See `docs/IMPLEMENTATION_STATUS.md` for detail.
+- [x] Phase 2 — event pipeline (canonical schema, parsers, normalization, redaction, archive,
+      Postgres storage, dead-letter path) — verified end-to-end against the live Docker stack,
+      including a live test proving a secret embedded in a message never reaches Postgres or
+      the raw archive. See `docs/IMPLEMENTATION_STATUS.md`.
 - [ ] Phase 2 — event pipeline (ingest, NATS, parsers, normalize, redact, archive, storage)
 - [ ] Phase 3 — enrichment + detection engine
 - [ ] Phase 4 — analyst workflow (alerts/incidents/feedback/audit)

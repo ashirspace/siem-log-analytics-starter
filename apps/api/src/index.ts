@@ -173,7 +173,32 @@ async function ingestOne(input: unknown): Promise<{ event: LogEvent; alerts: Ale
     void forwardAlertToN8n(alert, event);
   }
 
+  void publishRawToDurablePipeline(input);
+
   return { event, alerts };
+}
+
+/**
+ * Transitional dual-write (Phase 2): the in-memory path above is untouched so today's demo
+ * keeps working exactly as before, while this also feeds the same raw payload into the real
+ * durable pipeline (NATS -> worker -> parse/normalize/redact/archive/Postgres, see
+ * apps/worker/src/pipeline/consumer.ts). A NATS hiccup must not fail the request that already
+ * succeeded against the in-memory store, so failures here are logged, not thrown.
+ * This dual-write goes away once detection also moves onto the durable pipeline (Phase 3) and
+ * the in-memory Store is retired.
+ */
+async function publishRawToDurablePipeline(input: unknown): Promise<void> {
+  try {
+    const source = typeof input === 'object' && input !== null ? (input as Record<string, unknown>).source : undefined;
+    await broker.publish(subjectNames.logsRaw, {
+      source: typeof source === 'string' ? source : 'demo-ingest-api',
+      sourceType: 'application',
+      integration: 'demo-api',
+      payload: input
+    });
+  } catch (error) {
+    logger.warn({ err: error }, 'Failed to publish raw event to the durable pipeline (in-memory ingestion still succeeded)');
+  }
 }
 
 async function forwardAlertToN8n(alert: Alert, event: LogEvent): Promise<void> {

@@ -1,4 +1,4 @@
-import { index, integer, jsonb, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { boolean, index, integer, jsonb, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { severityEnum } from './enums.js';
 import { tenants } from './tenancy.js';
 
@@ -48,7 +48,7 @@ export const events = pgTable(
     message: text('message'),
     rawMessage: text('raw_message'),
 
-    redacted: text('redacted').notNull().default('false'),
+    redacted: boolean('redacted').notNull().default(false),
     redactedFields: jsonb('redacted_fields').$type<string[]>().notNull().default([]),
 
     archivePath: text('archive_path'),
@@ -59,7 +59,7 @@ export const events = pgTable(
   },
   (table) => ({
     tenantTimestampIdx: index('events_tenant_timestamp_idx').on(table.tenantId, table.timestamp),
-    fingerprintIdx: index('events_fingerprint_idx').on(table.fingerprint),
+    tenantFingerprintUnique: uniqueIndex('events_tenant_fingerprint_unique').on(table.tenantId, table.fingerprint),
     sourceIdx: index('events_source_idx').on(table.source),
     severityIdx: index('events_severity_idx').on(table.severity),
     hostIdx: index('events_host_idx').on(table.hostName),

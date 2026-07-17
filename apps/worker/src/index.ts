@@ -4,7 +4,9 @@ import { loadConfig } from '@siem/config';
 import { createLogger } from '@siem/logger';
 import { NatsBroker, subjects } from '@siem/broker';
 import { getDb } from '@siem/database';
+import { FilesystemArchiveProvider } from '@siem/archive';
 import { sql } from 'drizzle-orm';
+import { createPipelineHandler } from './pipeline/consumer.js';
 
 const config = loadConfig();
 const logger = createLogger({ service: 'siem-worker' });
@@ -43,11 +45,23 @@ async function main(): Promise<void> {
   logger.info({ mode }, 'Starting SIEM worker');
   await connectWithRetry();
   await db.execute(sql`select 1`);
-
-  // Phase 2 wires the actual parser -> normalizer -> redactor -> archive -> storage consumer
-  // on subjectNames.logsRaw here. Until then this process exists to prove the foundation
-  // (Postgres + NATS + config + logger) is wired correctly end to end.
   logger.info({ subjects: subjectNames }, 'Worker connected to Postgres and NATS JetStream');
+
+  if (mode === 'pipeline') {
+    const archive = new FilesystemArchiveProvider(config.ARCHIVE_PATH);
+    await broker.ensureStream(`${config.NATS_STREAM_PREFIX}_logs`, [
+      subjectNames.logsRaw,
+      subjectNames.logsNormalized,
+      subjectNames.logsEnriched,
+      subjectNames.logsDeadLetter
+    ]);
+    const handler = createPipelineHandler({ broker, archive, streamPrefix: config.NATS_STREAM_PREFIX, logger });
+    await broker.subscribeDurable(`${config.NATS_STREAM_PREFIX}_logs`, 'pipeline-worker', subjectNames.logsRaw, handler, {
+      maxDeliver: 5
+    });
+    logger.info('Pipeline consumer subscribed to siem.logs.raw');
+  }
+
   ready = true;
 
   const healthServer = http.createServer((req, res) => {
