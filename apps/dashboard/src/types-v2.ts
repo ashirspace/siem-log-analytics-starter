@@ -1,0 +1,118 @@
+export type SeverityV2 = 'informational' | 'low' | 'medium' | 'high' | 'critical';
+
+export type AlertStatus =
+  | 'open'
+  | 'acknowledged'
+  | 'investigating'
+  | 'contained'
+  | 'resolved'
+  | 'false_positive'
+  | 'closed'
+  | 'reopened';
+
+export interface AlertV2 {
+  id: string;
+  tenantId: string;
+  ruleId: string;
+  ruleVersion: number;
+  title: string;
+  explanation: string;
+  severity: SeverityV2;
+  confidence: number;
+  riskScore: number;
+  status: AlertStatus;
+  sourceIp: string | null;
+  destinationIp: string | null;
+  userName: string | null;
+  hostName: string | null;
+  firstSeen: string;
+  lastSeen: string;
+  eventCount: number;
+  mitreTactics: string[];
+  mitreTechniques: string[];
+  assigneeId: string | null;
+  tags: string[];
+  recommendedActions: string[];
+  dedupeKey: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AlertDetailV2 extends AlertV2 {
+  events: Array<{ id: string; eventId: string }>;
+  comments: Array<{ id: string; authorId: string | null; body: string; createdAt: string }>;
+  statusHistory: Array<{ id: string; fromStatus: AlertStatus | null; toStatus: AlertStatus; reason: string | null; createdAt: string }>;
+  feedback: Array<{ id: string; feedbackType: string; reason: string | null; createdAt: string }>;
+}
+
+export type IncidentStatus = 'new' | 'triaged' | 'investigating' | 'contained' | 'recovering' | 'resolved' | 'closed';
+
+export interface IncidentV2 {
+  id: string;
+  tenantId: string;
+  title: string;
+  priority: SeverityV2;
+  status: IncidentStatus;
+  ownerId: string | null;
+  notes: string | null;
+  slaDueAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  closedAt: string | null;
+}
+
+export interface IncidentDetailV2 extends IncidentV2 {
+  alertLinks: Array<{ id: string; alertId: string }>;
+  comments: Array<{ id: string; authorId: string | null; body: string; createdAt: string }>;
+  evidence: Array<{ id: string; kind: string; reference: string; description: string | null; createdAt: string }>;
+}
+
+export interface RuleV2 {
+  id: string;
+  ruleKey: string;
+  name: string;
+  description: string;
+  ruleType: string;
+  severity: SeverityV2;
+  confidence: number;
+  enabled: boolean;
+  currentVersion: number;
+  mitreTactics: string[];
+  mitreTechniques: string[];
+  falsePositiveGuidance: string | null;
+  recommendedAction: string | null;
+}
+
+export interface SourceV2 {
+  id: string;
+  name: string;
+  sourceType: string;
+  integration: string | null;
+  lastEventAt: string | null;
+  silenceThresholdMinutes: number;
+  silent: boolean;
+}
+
+export interface AuditLogEntry {
+  id: string;
+  actorId: string | null;
+  actorType: string;
+  action: string;
+  targetType: string | null;
+  targetId: string | null;
+  metadata: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface OverviewData {
+  totalEvents: number;
+  eventsPerSecondLastHour: number;
+  openAlerts: number;
+  criticalAlerts: number;
+  activeIncidents: number;
+  alertsBySeverity: Array<{ severity: SeverityV2; value: number }>;
+  topRules: Array<{ ruleKey: string; name: string; value: number }>;
+  recentCriticalAlerts: AlertV2[];
+  sourceHealth: SourceV2[];
+  generatedAt: string;
+}

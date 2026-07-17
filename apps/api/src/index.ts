@@ -19,6 +19,10 @@ import type { Alert, Incident, LogEvent } from './types.js';
 import { registerAuthRoutes } from './auth/routes.js';
 import { registerAlertRoutes } from './routes/alerts.js';
 import { registerIncidentRoutes } from './routes/incidents.js';
+import { registerOverviewRoutes } from './routes/overview.js';
+import { registerRuleRoutes } from './routes/rules.js';
+import { registerSourceRoutes } from './routes/sources.js';
+import { registerAuditRoutes } from './routes/audit.js';
 
 const config = loadConfig();
 const logger = createLogger({ service: 'siem-api' });
@@ -52,6 +56,10 @@ registerAuthRoutes(app, {
 });
 registerAlertRoutes(app, { db, io, broker, streamPrefix: config.NATS_STREAM_PREFIX, accessSecret: config.JWT_ACCESS_SECRET });
 registerIncidentRoutes(app, { db, io, broker, streamPrefix: config.NATS_STREAM_PREFIX, accessSecret: config.JWT_ACCESS_SECRET });
+registerOverviewRoutes(app, { db, accessSecret: config.JWT_ACCESS_SECRET });
+registerRuleRoutes(app, { db, accessSecret: config.JWT_ACCESS_SECRET });
+registerSourceRoutes(app, { db, accessSecret: config.JWT_ACCESS_SECRET });
+registerAuditRoutes(app, { db, accessSecret: config.JWT_ACCESS_SECRET });
 
 app.get('/api/health', (_req, res) => {
   res.json({

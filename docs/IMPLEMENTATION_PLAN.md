@@ -222,6 +222,11 @@ this plan will not state resource numbers as fact until measured.
       status transitions, feedback-driven tuning recommendations, incident linking, and audit
       log ordering all confirmed against real Postgres data, including surviving a full
       container restart. See `docs/IMPLEMENTATION_STATUS.md`.
+- [x] Phase 5 — React dashboard rebuild (routing, real login, `/api/v2/*`-backed pages) —
+      live-verified with headless-Chromium screenshots of every major page, confirming the
+      exact alerts/incidents/audit entries created during Phase 3-4's live testing render
+      correctly; zero browser console errors; one real CSS bug found and fixed during the pass.
+      See `docs/IMPLEMENTATION_STATUS.md`.
 - [ ] Phase 2 — event pipeline (ingest, NATS, parsers, normalize, redact, archive, storage)
 - [ ] Phase 3 — enrichment + detection engine
 - [ ] Phase 4 — analyst workflow (alerts/incidents/feedback/audit)

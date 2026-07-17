@@ -3,7 +3,7 @@
 Updated after every phase. States exactly what is real and working vs. pending — never a
 blanket "done."
 
-Last updated: 2026-07-17 (Phases 3 and 4 complete and live-verified; Phase 5 next)
+Last updated: 2026-07-17 (Phases 3, 4, and 5 complete and live-verified; Phase 6 next)
 
 ## Phase 0 — Audit and plan: COMPLETE
 
@@ -285,9 +285,78 @@ survived.
   already-unit-tested `packages/auth` RBAC table, but the live wiring itself is unverified).
 - The API's v1 `GET /api/alerts`/`GET /api/incidents` still read the old in-memory store, not
   the new Postgres tables — that cutover, plus rebuilding the dashboard to call `/api/v2/*`
-  with real login, is Phase 5.
+  with real login, is Phase 5 (done, below).
 
-## Phases 5-8
+## Phase 5 — React dashboard rebuild: COMPLETE
+
+Rebuilt `apps/dashboard` from a single unrouted component into a routed app backed entirely by
+real data — no hard-coded numbers anywhere (spec §21).
+
+- **New backend endpoints** to support the dashboard: `GET /api/v2/overview` (a single
+  aggregate query computing total events, open/critical alert counts, active incidents,
+  severity breakdown, top firing rules, recent critical alerts, and source health — all
+  computed from Postgres at request time), `GET /api/v2/rules` + `/:id` (with linked feedback
+  and tuning recommendations), `GET /api/v2/sources` + `/api/v2/collectors`, `GET /api/v2/audit`
+  (gated behind a new `audit:read` RBAC permission added to `packages/auth`).
+- **Auth**: `lib/auth.tsx` (React context wrapping login/logout/session-restore),
+  `lib/apiClient.ts` (JWT-bearer fetch wrapper with a single silent refresh-token retry on 401),
+  a real login page, and `ProtectedRoute` redirecting unauthenticated users.
+- **Routing** (`react-router-dom`): Login, Overview, Live Logs (also serves as Log Search via
+  its existing filter bar), Alerts (queue + detail), Incidents (list + detail), Rules (list +
+  detail), Sources, Audit Trail, Reports — a `Layout` component provides the persistent sidebar
+  nav and connection-status indicator shared across all authenticated pages.
+- **Alert Details page**: status transitions, MITRE tags, recommended actions, feedback buttons
+  (wired to the Phase 4 tuning-recommendation flow), status history, comments, and a
+  "Create incident" button that creates a linked incident and navigates to it.
+- **Incident Details page**: status transitions, linked alerts, comments.
+- Data fetching via `@tanstack/react-query` (auto-refetch on an interval per page, proper
+  loading/error states via shared `StateViews` components); Live Logs still uses the original
+  Socket.IO `log:new` stream (now deduplicated to one shared connection instead of one per page)
+  since that is still the only live-push path until the durable pipeline gets its own
+  dashboard-facing stream.
+
+### Live verification performed (Phase 5)
+
+No project `run` skill existed yet, so verification used the generic browser-driven pattern:
+Playwright (installed standalone in the scratchpad, not added as a project dependency) driving
+headless Chromium against the dashboard rebuilt and served by Docker Compose. For every page
+screenshotted, `console --errors`-equivalent checking (`page.on('console'/'pageerror')`)
+reported **zero** console errors.
+
+- Screenshotted the login page, logged in as the seeded `admin@example.com`/`ChangeMe123!`
+  account, and confirmed redirect to `/`.
+- Overview page: confirmed the metrics matched what direct `psql`/`curl` checks had already
+  shown in the Phase 3/4 live passes (9 open alerts, 1 critical, 1 active incident, correct
+  severity breakdown and top-rules ranking) — proving the aggregate query is correct, not just
+  that it returns *something*.
+- Alerts page: confirmed every alert created during the Phase 3 live-fire test rendered with
+  correct severity color, risk score, MITRE tags, and status.
+- Alert Detail page: confirmed the exact status-history entries (`created → open`,
+  `open → acknowledged`) and feedback (`true_positive`, "Confirmed compromise") from the Phase 4
+  API test rendered correctly.
+- Incidents page: confirmed the incident created via the Phase 4 API test
+  ("Credential compromise via 198.51.100.200") appears with the right priority/status.
+- Rules, Sources, and Audit Trail pages: confirmed all 31 synced rules list correctly; sources
+  show real `lastEventAt`/silent-vs-active status; the audit log shows the exact sequence of
+  actions from earlier API testing, in order — including one entry whose target alert ID was
+  cross-checked against the earlier `curl` output to confirm it was the same underlying record.
+- Fixed one real bug found during this pass: the sidebar's connection-status text and user email
+  rendered on the same line ("Liveadmin@example.com") because `.sidebar-footer small` was
+  missing `display:block` in `styles.css` — a CSS selector only covered `.brand small`. Fixed
+  and re-verified via a second screenshot pass.
+
+### What is still explicitly deferred
+
+- Rule editing/versioning/approval UI (spec §14/§17 rule-change workflow) — read-only for now.
+- Bulk alert actions (bulk acknowledge/assign/close), saved searches/filters.
+- A dedicated "Analyst Feedback" page separate from the alert detail view (feedback is
+  submitted and visible per-alert, but there's no aggregate feedback-history page yet).
+- Settings page (spec §21) was not built — there are no user-configurable settings yet to
+  surface.
+- The Live Logs / Log Search pages still read the v1 in-memory Socket.IO stream, not the
+  durable pipeline — consistent with the transitional dual-path noted since Phase 2.
+
+## Phases 6-8
 
 Not started. See `docs/IMPLEMENTATION_PLAN.md` §12 for the checklist and §13 for acceptance
 criteria that must be demonstrated, not assumed, before each is marked complete.

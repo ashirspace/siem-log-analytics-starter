@@ -22,7 +22,8 @@ export type Permission =
   | 'reports:read'
   | 'reports:generate'
   | 'users:manage'
-  | 'settings:manage';
+  | 'settings:manage'
+  | 'audit:read';
 
 const rolePermissions: Record<Role, Permission[]> = {
   super_admin: [
@@ -38,7 +39,8 @@ const rolePermissions: Record<Role, Permission[]> = {
     'reports:read',
     'reports:generate',
     'users:manage',
-    'settings:manage'
+    'settings:manage',
+    'audit:read'
   ],
   security_admin: [
     'events:read',
@@ -51,7 +53,8 @@ const rolePermissions: Record<Role, Permission[]> = {
     'rules:approve',
     'reports:read',
     'reports:generate',
-    'settings:manage'
+    'settings:manage',
+    'audit:read'
   ],
   soc_manager: [
     'events:read',
@@ -61,7 +64,8 @@ const rolePermissions: Record<Role, Permission[]> = {
     'incidents:write',
     'rules:read',
     'reports:read',
-    'reports:generate'
+    'reports:generate',
+    'audit:read'
   ],
   soc_analyst: [
     'events:read',
