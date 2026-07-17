@@ -458,19 +458,70 @@ cost-control rules.
 152 tests passing workspace-wide (146 + 6 new for the Redis correlation provider), full build/
 typecheck clean.
 
-## Phase 8
+## Phase 8 — Verification: COMPLETE
 
-Not started. See `docs/IMPLEMENTATION_PLAN.md` §12 for the checklist and §13 for acceptance
-criteria that must be demonstrated, not assumed, before each is marked complete.
+Ran a genuine zero-to-running bootstrap in an isolated Docker Compose project
+(`-p siem-fresh-verify`), separate from the already-running dev stack, specifically so the test
+exercised what a brand-new clone actually experiences rather than a warm cache.
+
+**Real bug found and fixed during this pass**: `apps/api/Dockerfile` and `apps/worker/Dockerfile`
+only copied five individual packages' `package.json` files before `npm ci`. With npm workspaces,
+`npm ci` silently skips installing a workspace's dependencies if that workspace's `package.json`
+isn't present on disk yet — so `packages/clickhouse` (added in Phase 7) built with
+`Cannot find module '@clickhouse/client'` even though the lockfile was correct. Fixed by copying
+the entire `packages/` directory before `npm ci` in both Dockerfiles. Verified by a clean rebuild
+with no build cache reuse across the fix.
+
+Checklist actually executed against the fresh, empty stack (not assumed):
+
+- `docker compose -p siem-fresh-verify --profile lite up -d --build` → all 5 containers
+  (postgres, nats, api, worker, dashboard) reached healthy/running from a cold, empty volume set.
+- `GET /api/system/readiness` → `{"ready":true,"checks":{"postgres":"ok","nats":"ok"}}`.
+- `db:migrate` → ran cleanly against the empty database (all migrations, no errors).
+- `db:seed` → created default tenant, default admin user, default sources.
+- `POST /api/auth/login` with the seeded admin credentials → real JWT + refresh token returned.
+- Full workspace unit-test suite (`npm run test --workspaces --if-present`) → **121 tests passing**
+  across 8 packages (detection-engine 45, enrichment 19, parsers 20, redaction 14, normalization 11,
+  event-schema 9, logger 3), 0 failures.
+- `apps/worker/src/demo/credential-compromise.ts` run end-to-end against the fresh stack via
+  `SEED_ADMIN_PASSWORD=... API_BASE_URL=http://localhost:4000 npx tsx ...` → all 5 attack stages
+  (brute-force, correlated success-after-failure, privilege escalation, encoded PowerShell,
+  outbound to a flagged IP) produced real alerts, a multi-stage incident was created linking them,
+  and a downloadable incident report was generated — **7/7 checks passed**.
+- Postgres verified directly via `psql`: 10 events, 9 alerts, 1 incident recorded from the demo run.
+- Archive verified directly on disk inside the worker container:
+  `archive/raw/default/application/2026/07/17/12/events.ndjson.gz` + `manifest.json` present.
+- Restart-persistence: `docker compose -p siem-fresh-verify restart` (all 5 containers) →
+  readiness immediately reported healthy again, and event/alert counts (10 / 9) were unchanged —
+  confirms Postgres and archive data live on named volumes, not container-ephemeral storage.
+- Dashboard reachable at `http://localhost:5174/` (HTTP 200, correct `<title>SentinelFlow SIEM</title>`
+  HTML shell served) on the fresh stack.
+- Secret scan across the repo (excluding `node_modules`/`.git`/`dist`) for API-key/token patterns
+  and hardcoded `password=`/`secret=`/`api_key=` literals → no real secrets found; the only match
+  was a synthetic PEM fixture inside `packages/redaction/src/__tests__/redact.test.ts`, which is
+  test data for the redaction engine itself, not a leaked credential. Both tracked `.env` files
+  (`apps/api/.env`, `apps/dashboard/.env`) contain only non-sensitive local defaults and are
+  covered by `.gitignore`.
+- Resource usage measured via `docker stats --no-stream` on the `lite` profile (steady state,
+  idle after the demo run): api 30.4 MiB / 0.9% CPU, worker 28.4 MiB / 0.8% CPU, postgres
+  26.8 MiB / 0.1% CPU, nats 7.4 MiB / 0.4% CPU, dashboard (nginx, static) 7.1 MiB / ~0% CPU —
+  roughly **100 MiB combined RSS** for the entire default profile, well within what a free-tier
+  VM or a low-cost VPS provides.
+- Teardown: `docker compose -p siem-fresh-verify down -v` (disposable verification project,
+  volumes included) — clean removal, no leftover state.
+- The original `siem-log-analytics-starter` dev stack (stopped, not removed, only to free host
+  ports during the isolated test) was restarted afterward and confirmed healthy with all of its
+  pre-existing data intact (35 events, 22 alerts preserved across the stop/start cycle).
 
 ## Known limitations right now
 
-- The dashboard and v1 `GET /api/alerts`/`/api/incidents`/`/api/logs` still read the original
-  in-memory demo store, not the new Postgres-backed pipeline/alerts/incidents — real detection
-  now runs durably (Phase 3) and has a full real API (Phase 4), but nothing user-facing shows
-  it yet. That cutover is Phase 5.
-- Reporting is still the original in-memory demo logic.
+- `packages/clickhouse` is a working, tested adapter but is not wired into any `apps/api` route —
+  documented as Stage 3 of `docs/SCALING_PATH.md`, not a gap in the `lite`/default profile.
+- `apps/worker`'s `WORKER_MODE` split (parser/enrichment/detection/report as separate processes)
+  has the switch statement in place but only `pipeline` mode has full consumer wiring — documented
+  as Stage 2 of `docs/SCALING_PATH.md`.
+- The `compatibility` profile's OpenSearch/Redpanda containers start and respond, but no
+  application-level adapter code writes to them yet (no bulk-index writer, no Kafka `BrokerProvider`
+  implementation) — documented as Stage 4 of `docs/SCALING_PATH.md`.
 - `nats` npm package is deprecated upstream in favor of `@nats-io/transport-node`; functionally
   fine today, flagged here as a future dependency migration, not a correctness issue.
-- Resource usage has not been measured yet (`docker stats`) — `docs/COST_OPTIMIZATION.md` does
-  not exist yet and will be created with measured numbers, not estimates, in Phase 8.

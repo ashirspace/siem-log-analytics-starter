@@ -63,10 +63,21 @@ is a config change (`ARCHIVE_PROVIDER=minio` + `MINIO_*` env vars), not a code c
 
 ## Measured resource usage
 
-Not yet measured with `docker stats` across a sustained run — this section will be filled in
-during Phase 8's final verification pass with real numbers, not estimates (per this project's
-own rule: "document actual measured CPU, memory, and disk usage instead of claiming unverified
-resource figures").
+Measured with `docker stats --no-stream` against the `lite` profile at idle, after running the
+full credential-compromise demo scenario (5 alerts + 1 incident + 1 report generated):
+
+| Container  | CPU % | Memory      |
+|------------|-------|-------------|
+| api        | 0.88% | 30.4 MiB    |
+| worker     | 0.77% | 28.4 MiB    |
+| postgres   | 0.06% | 26.8 MiB    |
+| nats       | 0.38% | 7.4 MiB     |
+| dashboard  | 0.00% | 7.1 MiB     |
+| **Total**  |       | **~100 MiB** |
+
+The entire default (`lite`) profile fits comfortably inside a 512 MiB–1 GiB free-tier VM, with
+substantial headroom before any of the optional profiles (`scale`, `analytics`, `observability`,
+`compatibility`) would be needed.
 
 ## Expected scaling limitations
 

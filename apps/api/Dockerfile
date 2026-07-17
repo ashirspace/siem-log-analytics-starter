@@ -7,14 +7,14 @@ COPY package.json package-lock.json tsconfig.base.json ./
 COPY apps/api/package.json apps/api/package.json
 COPY apps/worker/package.json apps/worker/package.json
 COPY apps/dashboard/package.json apps/dashboard/package.json
-COPY packages/config/package.json packages/config/package.json
-COPY packages/logger/package.json packages/logger/package.json
-COPY packages/auth/package.json packages/auth/package.json
-COPY packages/broker/package.json packages/broker/package.json
-COPY packages/database/package.json packages/database/package.json
+# Full packages/ (not just each package.json) must be present before `npm ci` — with npm
+# workspaces, `npm ci` only installs a workspace's dependencies if that workspace's package.json
+# is actually on disk; a workspace missing at this point (as newly-added packages briefly were)
+# silently ends up with no dependencies installed at all, surfacing later as a confusing
+# "Cannot find module" from tsc instead of an npm error.
+COPY packages packages
 RUN npm ci
 
-COPY packages packages
 COPY apps/api apps/api
 RUN npm run build:packages && npm run build -w apps/api
 
