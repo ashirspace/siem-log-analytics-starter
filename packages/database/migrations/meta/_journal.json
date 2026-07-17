@@ -15,6 +15,13 @@
       "when": 1784283751791,
       "tag": "0001_productive_bloodscream",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1784285704056,
+      "tag": "0002_omniscient_radioactive_man",
+      "breakpoints": true
     }
   ]
 }

@@ -1,4 +1,4 @@
-import { integer, jsonb, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { integer, jsonb, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { tenants, users } from './tenancy.js';
 
 export const auditLog = pgTable('audit_log', {
@@ -18,16 +18,22 @@ export const auditLog = pgTable('audit_log', {
  * arbitrary grouping key (e.g. `rule:ip:user`) so threshold/sequence rules can survive a
  * worker restart instead of losing counters held only in memory.
  */
-export const correlationState = pgTable('correlation_state', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  tenantId: uuid('tenant_id').notNull().references(() => tenants.id),
-  key: text('key').notNull(),
-  windowStart: timestamp('window_start', { withTimezone: true }).notNull(),
-  windowEnd: timestamp('window_end', { withTimezone: true }).notNull(),
-  count: integer('count').notNull().default(0),
-  state: jsonb('state').notNull().default({}),
-  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow()
-});
+export const correlationState = pgTable(
+  'correlation_state',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    tenantId: uuid('tenant_id').notNull().references(() => tenants.id),
+    key: text('key').notNull(),
+    windowStart: timestamp('window_start', { withTimezone: true }).notNull(),
+    windowEnd: timestamp('window_end', { withTimezone: true }).notNull(),
+    count: integer('count').notNull().default(0),
+    state: jsonb('state').notNull().default({}),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow()
+  },
+  (table) => ({
+    tenantKeyUnique: uniqueIndex('correlation_state_tenant_key_unique').on(table.tenantId, table.key)
+  })
+);
 
 export const reports = pgTable('reports', {
   id: uuid('id').primaryKey().defaultRandom(),

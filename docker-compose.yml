@@ -87,8 +87,14 @@ services:
       DATABASE_URL: postgres://${POSTGRES_USER:-siem}:${POSTGRES_PASSWORD:-siem}@postgres:5432/${POSTGRES_DB:-siem}
       NATS_URL: nats://nats:4222
       ARCHIVE_PATH: /app/archive
+      ENRICHMENT_DATA_PATH: /app/enrichment-data
+      SIGMA_RULES_PATH: /app/sigma-rules
+      GEOIP_PROVIDER: ${GEOIP_PROVIDER:-none}
+      THREAT_INTEL_PROVIDER: ${THREAT_INTEL_PROVIDER:-local}
     volumes:
       - archive_data:/app/archive
+      - ./data:/app/enrichment-data:ro
+      - ./rules/sigma:/app/sigma-rules:ro
     depends_on:
       postgres:
         condition: service_healthy

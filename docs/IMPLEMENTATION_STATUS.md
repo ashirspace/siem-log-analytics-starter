@@ -3,7 +3,7 @@
 Updated after every phase. States exactly what is real and working vs. pending — never a
 blanket "done."
 
-Last updated: 2026-07-17 (Phase 2 complete, Phase 3 next)
+Last updated: 2026-07-17 (Phase 3 code complete, live verification pending; stack stopped at user's request)
 
 ## Phase 0 — Audit and plan: COMPLETE
 
@@ -170,17 +170,75 @@ read the in-memory store.
 - Replay utility (spec §28: read NDJSON, run through the real pipeline, diff against expected
   alerts) is deferred to Phase 3, once there are alerts to diff against.
 
-## Phases 3-8
+## Phase 3 — Enrichment and detection engine: CODE COMPLETE, LIVE VERIFICATION PENDING
+
+Everything below builds clean, typechecks clean, and passes 141 unit tests across the
+workspace — but unlike Phase 1-2, this phase has **not yet been exercised against a live Docker
+stack**: the stack was stopped (at the user's request) before that verification pass ran. This
+section is deliberately marked differently from Phase 1-2's "COMPLETE" to keep that honest.
+
+New packages:
+
+- **`packages/enrichment`**: local asset lookup (by hostname/IP) and user lookup (by
+  username/domain) from JSON files under `data/assets/` and `data/users/`; private/reserved-IP
+  detection (IPv4 RFC1918 + loopback/link-local/multicast, plus common IPv6 ranges);
+  `ThreatIntelProvider` interface with `none` and `local` implementations (the latter backed by
+  `data/threat-intel/*.json`, using only safe RFC 5737/2606 documentation-range sample
+  indicators, and never enriching a private IP); `GeoIpProvider` interface with `none` (default)
+  and a `maxmind_local` adapter that fails safe (returns null) until a real `.mmdb` path is
+  configured — live MaxMind verification is explicitly unverified/pending per spec §34 rule 27,
+  since this project ships no real GeoIP database. 19 tests.
+- **`packages/correlation`**: Postgres-backed `CorrelationProvider` — suppression/cooldown
+  windows and arbitrary sequence state (`correlation_state` table, now with a
+  `(tenant_id, key)` unique index for upsert). No automated tests yet (needs a live Postgres,
+  same limitation as the Phase 2 worker consumer) — to be exercised in the deferred live pass.
+- **`packages/detection-engine`**: the `DetectionEngine` + 29 rule IDs (14 pattern, 8 threshold,
+  5 correlation) covering all 25 mandatory spec §15 categories, a documented 0-100 risk-scoring
+  formula, and a Sigma subset loader + adapter that runs Sigma rules through the same engine as
+  native rules. Full detail in `docs/DETECTION_ENGINE.md` and `docs/SIGMA_SUPPORT.md`. 45 tests
+  cover every pattern and enrichment-context rule (positive/negative/boundary); threshold and
+  correlation rules query Postgres directly and are covered only by code review + the pending
+  live pass, not `npm test`.
+- **`apps/worker` wiring**: after an event is stored, `enrich-and-detect.ts` runs asset/user/
+  threat-intel enrichment, writes a base risk score onto the event, runs the full
+  `DetectionEngine` (native + Sigma rules), and for every non-suppressed detection creates a
+  real `alerts` row + `alert_events` links + `alert_status_history` entry + publishes
+  `siem.alerts.created`. `rules-sync.ts` upserts every rule's metadata into the `rules` table at
+  startup so alerts have a real foreign key. A `setInterval` sweep (60s) runs the two
+  operational checks (source-silence, collector-disconnected) and creates alerts for those too.
+- **A real bug the schema review caught before any live testing**: two threshold rules
+  (`APP-ERROR-BURST-001`, `WEB-NGINX-ERROR-BURST-001`) were initially calling the sliding-window
+  counter with no severity/status/source filter at all, meaning they would have counted *every*
+  event in the tenant within the window, not just matching ones — and `WEB-EXCESSIVE-4XX-001`
+  had no column to filter HTTP status on in the first place (`events` had no `http_status_code`
+  column). Fixed by adding `httpStatusCode`/`httpMethod` columns (migration `0002`) and
+  extending the threshold-query helper with `severityIn`/`source`/`httpStatusIn`/`httpStatusGte`
+  filters before any of this ran against real data.
+
+### What is explicitly still pending before Phase 3 can be called verified
+
+- Live Docker pass: bring the `lite` profile back up, confirm the `enrichment-data` and
+  `sigma-rules` volume mounts resolve inside the worker container, confirm rule sync populates
+  the `rules` table, post events that should trigger a threshold rule (e.g. 5 failed logins)
+  and a correlation rule (failed logins then a success), and confirm real `alerts` rows and
+  `siem.alerts.created` messages appear.
+- `packages/correlation`'s Postgres-backed suppression/state logic has no automated test.
+- The replay utility (spec §28) is still deferred — now that alerts exist, Phase 4/8 can build
+  it meaningfully (feed NDJSON fixtures through parse→normalize→redact→enrich→detect and diff
+  against expected alerts).
+- The API's `GET /api/alerts` still reads the old in-memory store, not the new `alerts` table —
+  that cutover is Phase 4.
+
+## Phases 4-8
 
 Not started. See `docs/IMPLEMENTATION_PLAN.md` §12 for the checklist and §13 for acceptance
 criteria that must be demonstrated, not assumed, before each is marked complete.
 
 ## Known limitations right now
 
-- Ingestion, detection, and reporting are still the original in-memory demo logic — real for
-  what they do, but not durable and not what Phase 2-3 will replace them with. Don't treat the
-  current running system as feature-complete against the master spec; treat it as a verified
-  foundation the real pipeline will be built on next.
+- Ingestion (API read paths) and reporting are still the original in-memory demo logic — real
+  for what they do, but not durable. Detection now runs for real on the durable pipeline
+  (Phase 3), but the dashboard/API still can't see those alerts yet (Phase 4 cutover).
 - `nats` npm package is deprecated upstream in favor of `@nats-io/transport-node`; functionally
   fine today, flagged here as a future dependency migration, not a correctness issue.
 - Resource usage has not been measured yet (`docker stats`) — `docs/COST_OPTIMIZATION.md` does

@@ -3,10 +3,29 @@ import http from 'node:http';
 import { loadConfig } from '@siem/config';
 import { createLogger } from '@siem/logger';
 import { NatsBroker, subjects } from '@siem/broker';
-import { getDb } from '@siem/database';
+import { getDb, schema } from '@siem/database';
 import { FilesystemArchiveProvider } from '@siem/archive';
+import {
+  AssetEnrichmentProvider,
+  UserEnrichmentProvider,
+  createGeoIpProvider,
+  createThreatIntelProvider
+} from '@siem/enrichment';
+import { PostgresCorrelationProvider } from '@siem/correlation';
+import {
+  DEFAULT_RULES,
+  DetectionEngine,
+  checkCollectorDisconnected,
+  checkSourceSilence,
+  loadSigmaDirectory,
+  operationalRuleMetadata,
+  sigmaRuleToRule
+} from '@siem/detection-engine';
 import { sql } from 'drizzle-orm';
 import { createPipelineHandler } from './pipeline/consumer.js';
+import { createEnrichAndDetectHandler } from './pipeline/enrich-and-detect.js';
+import { resolveTenantUuid } from './pipeline/tenant.js';
+import { syncRulesToDatabase } from './pipeline/rules-sync.js';
 
 const config = loadConfig();
 const logger = createLogger({ service: 'siem-worker' });
@@ -15,8 +34,9 @@ const logger = createLogger({ service: 'siem-worker' });
  * WORKER_MODE lets one codebase run as a single `pipeline` process (the `lite` profile
  * default) or be split into dedicated containers under the `scale` profile without any code
  * fork — spec §5: "The apps/worker application must support process modes."
- * parser/enrichment/detection/report modes are implemented in Phase 2-3; pipeline mode already
- * runs all of them in-process so `lite` is fully functional on its own.
+ * pipeline mode runs parsing, enrichment, and detection in-process so `lite` is fully
+ * functional on its own; splitting into dedicated parser/enrichment/detection/report
+ * containers under the `scale` profile is deferred to Phase 7.
  */
 type WorkerMode = 'pipeline' | 'parser' | 'enrichment' | 'detection' | 'report';
 
@@ -55,11 +75,66 @@ async function main(): Promise<void> {
       subjectNames.logsEnriched,
       subjectNames.logsDeadLetter
     ]);
-    const handler = createPipelineHandler({ broker, archive, streamPrefix: config.NATS_STREAM_PREFIX, logger });
+    await broker.ensureStream(`${config.NATS_STREAM_PREFIX}_events`, [
+      subjectNames.alertsCreated,
+      subjectNames.alertsUpdated,
+      subjectNames.incidentsCreated,
+      subjectNames.incidentsUpdated,
+      subjectNames.auditEvents,
+      subjectNames.reportsRequested,
+      subjectNames.reportsCompleted,
+      subjectNames.sourcesHealth
+    ]);
+
+    const sigmaRules = loadSigmaDirectory(config.SIGMA_RULES_PATH);
+    const sigmaAsRules = sigmaRules.map(sigmaRuleToRule);
+    if (sigmaRules.some((rule) => rule.unsupported.length > 0)) {
+      logger.warn(
+        { unsupported: sigmaRules.filter((r) => r.unsupported.length > 0).map((r) => ({ id: r.id, unsupported: r.unsupported })) },
+        'Some Sigma rules contain constructs outside the supported subset (see docs/SIGMA_SUPPORT.md)'
+      );
+    }
+    const allRules = [...DEFAULT_RULES, ...sigmaAsRules];
+
+    const tenantUuid = await resolveTenantUuid(db, 'default');
+    const ruleIdByKey = await syncRulesToDatabase(db, tenantUuid, [
+      ...allRules.map((rule) => rule.metadata),
+      ...operationalRuleMetadata
+    ]);
+    logger.info({ ruleCount: ruleIdByKey.size, sigmaRuleCount: sigmaAsRules.length }, 'Synced detection rules into Postgres');
+
+    const correlation = new PostgresCorrelationProvider(db);
+    const assets = new AssetEnrichmentProvider(config.ENRICHMENT_DATA_PATH);
+    const users = new UserEnrichmentProvider(config.ENRICHMENT_DATA_PATH);
+    const threatIntel = createThreatIntelProvider(config.THREAT_INTEL_PROVIDER, config.ENRICHMENT_DATA_PATH);
+    const geoIp = createGeoIpProvider(config.GEOIP_PROVIDER, config.MAXMIND_DB_PATH);
+    const engine = new DetectionEngine(allRules);
+
+    const onEventStored = createEnrichAndDetectHandler({
+      db,
+      broker,
+      streamPrefix: config.NATS_STREAM_PREFIX,
+      logger,
+      correlation,
+      assets,
+      users,
+      threatIntel,
+      geoIp,
+      engine,
+      ruleIdByKey
+    });
+
+    const handler = createPipelineHandler({ broker, archive, streamPrefix: config.NATS_STREAM_PREFIX, logger, onEventStored });
     await broker.subscribeDurable(`${config.NATS_STREAM_PREFIX}_logs`, 'pipeline-worker', subjectNames.logsRaw, handler, {
       maxDeliver: 5
     });
     logger.info('Pipeline consumer subscribed to siem.logs.raw');
+
+    const operationalSweepMs = 60_000;
+    setInterval(() => {
+      void runOperationalSweep(tenantUuid, correlation, ruleIdByKey);
+    }, operationalSweepMs);
+    logger.info({ intervalMs: operationalSweepMs }, 'Operational sweep (source-silence, collector-disconnected) scheduled');
   }
 
   ready = true;
@@ -80,6 +155,51 @@ async function main(): Promise<void> {
     await broker.close();
     healthServer.close(() => process.exit(0));
   });
+}
+
+async function runOperationalSweep(
+  tenantUuid: string,
+  correlation: PostgresCorrelationProvider,
+  ruleIdByKey: Map<string, string>
+): Promise<void> {
+  try {
+    const [silent, disconnected] = await Promise.all([
+      checkSourceSilence(db, correlation, tenantUuid),
+      checkCollectorDisconnected(db, correlation, tenantUuid)
+    ]);
+
+    for (const detection of [...silent, ...disconnected]) {
+      const ruleDbId = ruleIdByKey.get(detection.ruleId);
+      if (!ruleDbId) continue;
+      const now = new Date();
+      const [alertRow] = await db
+        .insert(schema.alerts)
+        .values({
+          tenantId: tenantUuid,
+          ruleId: ruleDbId,
+          ruleVersion: 1,
+          title: detection.title,
+          explanation: detection.explanation,
+          severity: 'medium',
+          confidence: 90,
+          riskScore: 40,
+          status: 'open',
+          firstSeen: now,
+          lastSeen: now,
+          eventCount: 0,
+          dedupeKey: detection.dedupeKey
+        })
+        .returning();
+      if (alertRow) {
+        await broker.publish(subjectNames.alertsCreated, alertRow);
+        logger.info({ ruleId: detection.ruleId, alertId: alertRow.id }, 'Operational alert created');
+      }
+    }
+
+    await correlation.cleanupExpired();
+  } catch (error) {
+    logger.error({ err: error }, 'Operational sweep failed');
+  }
 }
 
 main().catch((error) => {

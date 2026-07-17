@@ -31,6 +31,9 @@ export const envSchema = z.object({
   ARCHIVE_PATH: z.string().default('./archive'),
   ARCHIVE_RETENTION_DAYS: z.coerce.number().int().positive().default(90),
 
+  ENRICHMENT_DATA_PATH: z.string().default('./data'),
+  SIGMA_RULES_PATH: z.string().default('./rules/sigma'),
+
   EVENT_STORE_PROVIDER: z.enum(['postgres', 'clickhouse']).default('postgres'),
   EVENT_RETENTION_DAYS: z.coerce.number().int().positive().default(90),
   CLICKHOUSE_URL: z.string().optional(),

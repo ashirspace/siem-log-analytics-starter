@@ -1,0 +1,22 @@
+{
+  "version": "1.0.0",
+  "source": "MITRE ATT&CK (subset relevant to this project's mandatory detections)",
+  "techniques": {
+    "T1110": { "name": "Brute Force", "tactic": "Credential Access" },
+    "T1110.003": { "name": "Password Spraying", "tactic": "Credential Access" },
+    "T1078": { "name": "Valid Accounts", "tactic": "Defense Evasion, Persistence, Privilege Escalation, Initial Access" },
+    "T1098": { "name": "Account Manipulation", "tactic": "Persistence, Privilege Escalation" },
+    "T1136": { "name": "Create Account", "tactic": "Persistence" },
+    "T1059": { "name": "Command and Scripting Interpreter", "tactic": "Execution" },
+    "T1059.001": { "name": "PowerShell", "tactic": "Execution" },
+    "T1027": { "name": "Obfuscated Files or Information", "tactic": "Defense Evasion" },
+    "T1105": { "name": "Ingress Tool Transfer", "tactic": "Command and Control" },
+    "T1543.003": { "name": "Windows Service", "tactic": "Persistence, Privilege Escalation" },
+    "T1021.001": { "name": "Remote Desktop Protocol", "tactic": "Lateral Movement" },
+    "T1190": { "name": "Exploit Public-Facing Application", "tactic": "Initial Access" },
+    "T1055": { "name": "Process Injection", "tactic": "Defense Evasion, Privilege Escalation" },
+    "T1071": { "name": "Application Layer Protocol", "tactic": "Command and Control" },
+    "T1071.004": { "name": "DNS", "tactic": "Command and Control" },
+    "T1071.001": { "name": "Web Protocols", "tactic": "Command and Control" }
+  }
+}

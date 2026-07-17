@@ -1,0 +1,6 @@
+[
+  { "username": "admin", "domain": "CORP", "department": "IT", "role": "administrator", "privileged": true, "accountStatus": "active" },
+  { "username": "root", "domain": null, "department": "IT", "role": "administrator", "privileged": true, "accountStatus": "active" },
+  { "username": "deploy", "domain": "CORP", "department": "Engineering", "role": "service-account", "privileged": true, "accountStatus": "active" },
+  { "username": "jdoe", "domain": "CORP", "department": "Sales", "role": "standard-user", "privileged": false, "accountStatus": "active" }
+]

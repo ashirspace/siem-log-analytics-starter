@@ -6,9 +6,13 @@ import { normalizeToCanonicalEvent } from '@siem/normalization';
 import { redactObject } from '@siem/redaction';
 import { FilesystemArchiveProvider } from '@siem/archive';
 import type { Logger } from '@siem/logger';
+import type { CanonicalEvent } from '@siem/event-schema';
 import { ZodError } from 'zod';
 import { resolveTenantUuid } from './tenant.js';
 import type { RawLogMessage } from './raw-message.js';
+
+export type StoredEventRow = typeof schema.events.$inferSelect;
+export type OnEventStored = (eventRow: StoredEventRow, event: CanonicalEvent, tenantUuid: string) => Promise<void>;
 
 export interface PipelineDeps {
   broker: BrokerProvider;
@@ -16,6 +20,7 @@ export interface PipelineDeps {
   streamPrefix: string;
   logger: Logger;
   registry?: ParserRegistry;
+  onEventStored?: OnEventStored;
 }
 
 function isRawLogMessage(value: unknown): value is RawLogMessage {
@@ -120,9 +125,10 @@ export function createPipelineHandler(deps: PipelineDeps): MessageHandler {
       redactedEvent
     );
 
-    await db
+    const inserted = await db
       .insert(schema.events)
       .values({
+        id: redactedEvent.id,
         tenantId: tenantUuid,
         fingerprint: redactedEvent.fingerprint,
         schemaVersion: redactedEvent.schemaVersion,
@@ -148,6 +154,8 @@ export function createPipelineHandler(deps: PipelineDeps): MessageHandler {
         eventCode: redactedEvent.event.code,
         severity: redactedEvent.event.severity,
         riskScore: redactedEvent.event.riskScore,
+        httpStatusCode: redactedEvent.http.statusCode,
+        httpMethod: redactedEvent.http.method,
         message: redactedEvent.message,
         rawMessage: redactedEvent.rawMessage,
         redacted: redactedEvent.security.redacted,
@@ -156,10 +164,22 @@ export function createPipelineHandler(deps: PipelineDeps): MessageHandler {
         document: redactedEvent,
         tags: redactedEvent.tags
       })
-      .onConflictDoNothing({ target: [schema.events.tenantId, schema.events.fingerprint] });
+      .onConflictDoNothing({ target: [schema.events.tenantId, schema.events.fingerprint] })
+      .returning();
 
     await deps.broker.publish(subjectNames.logsNormalized, redactedEvent, { msgId: redactedEvent.fingerprint });
 
     deps.logger.debug({ eventId: redactedEvent.id, subject: meta.subject }, 'Event processed through pipeline');
+
+    // A conflict (redelivery of an already-stored event) means `inserted` is empty; detection
+    // already ran the first time, so there is nothing further to do for this delivery.
+    const eventRow = inserted[0];
+    if (eventRow && deps.onEventStored) {
+      try {
+        await deps.onEventStored(eventRow, redactedEvent, tenantUuid);
+      } catch (error) {
+        deps.logger.error({ err: error, eventId: eventRow.id }, 'Post-storage processing (enrichment/detection) failed');
+      }
+    }
   };
 }

@@ -1,0 +1,38 @@
+[
+  {
+    "hostname": "web-01",
+    "ip": ["10.0.1.10"],
+    "criticality": "high",
+    "environment": "production",
+    "owner": "platform-team",
+    "businessService": "public-website",
+    "publicFacing": true
+  },
+  {
+    "hostname": "api-01",
+    "ip": ["10.0.1.20"],
+    "criticality": "critical",
+    "environment": "production",
+    "owner": "platform-team",
+    "businessService": "billing-api",
+    "publicFacing": true
+  },
+  {
+    "hostname": "DC01",
+    "ip": ["10.0.0.5"],
+    "criticality": "critical",
+    "environment": "production",
+    "owner": "infrastructure-team",
+    "businessService": "active-directory",
+    "publicFacing": false
+  },
+  {
+    "hostname": "dev-workstation-01",
+    "ip": ["10.0.5.14"],
+    "criticality": "low",
+    "environment": "development",
+    "owner": "engineering",
+    "businessService": "internal-tooling",
+    "publicFacing": false
+  }
+]

@@ -45,6 +45,9 @@ export const events = pgTable(
     severity: severityEnum('severity').notNull().default('informational'),
     riskScore: integer('risk_score').notNull().default(0),
 
+    httpStatusCode: integer('http_status_code'),
+    httpMethod: text('http_method'),
+
     message: text('message'),
     rawMessage: text('raw_message'),
 
