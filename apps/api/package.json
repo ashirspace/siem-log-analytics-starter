@@ -1,15 +1,22 @@
 {
-  "name": "siem-demo-backend",
-  "version": "1.0.0",
+  "name": "@siem/api",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "start": "tsx src/index.ts",
     "build": "tsc -p tsconfig.json",
-    "start:prod": "node dist/index.js"
+    "start:prod": "node dist/index.js",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run --passWithNoTests"
   },
   "dependencies": {
+    "@siem/auth": "0.1.0",
+    "@siem/broker": "0.1.0",
+    "@siem/config": "0.1.0",
+    "@siem/database": "0.1.0",
+    "@siem/logger": "0.1.0",
     "cors": "^2.8.5",
     "dotenv": "^16.5.0",
     "express": "^5.1.0",
@@ -20,7 +27,10 @@
     "@types/cors": "^2.8.17",
     "@types/express": "^5.0.1",
     "@types/node": "^22.15.0",
+    "supertest": "^7.0.0",
+    "@types/supertest": "^6.0.2",
     "tsx": "^4.19.0",
-    "typescript": "^5.8.0"
+    "typescript": "^5.8.0",
+    "vitest": "^3.0.0"
   }
 }

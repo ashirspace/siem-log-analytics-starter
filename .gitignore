@@ -1,8 +1,13 @@
 node_modules/
 dist/
+build/
 .env
+.env.*.local
 *.log
-backend/data/
+apps/api/data/
+archive/**
+!archive/.gitkeep
 .DS_Store
 .vscode/
 .idea/
+*.tsbuildinfo

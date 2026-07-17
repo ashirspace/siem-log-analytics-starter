@@ -1,0 +1,264 @@
+# Low-cost SIEM platform — Docker Compose profiles.
+#
+# Default, zero-cost demonstration:
+#   docker compose --profile lite up --build
+#
+# Optional add-ons (never required for the lite profile to work):
+#   docker compose --profile lite --profile automation up --build
+#   docker compose --profile lite --profile analytics up --build
+#   docker compose --profile lite --profile observability up --build
+#   docker compose --profile full up --build
+#
+# Pin and security-review exact image versions before any real deployment; the tags below are
+# reasonable, currently-supported defaults for local learning and demos.
+
+services:
+  # ---------------------------------------------------------------------------------------
+  # lite profile — required for the core SIEM to function
+  # ---------------------------------------------------------------------------------------
+  postgres:
+    image: postgres:16-alpine
+    profiles: ["lite", "automation", "analytics", "observability", "scale", "compatibility", "full"]
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-siem}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-siem}
+      POSTGRES_DB: ${POSTGRES_DB:-siem}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-siem} -d ${POSTGRES_DB:-siem}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  nats:
+    image: nats:2.10-alpine
+    profiles: ["lite", "automation", "analytics", "observability", "scale", "compatibility", "full"]
+    command: ["-js", "-sd", "/data", "-m", "8222"]
+    volumes:
+      - nats_data:/data
+    ports:
+      - "4222:4222"
+      - "8222:8222"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8222/healthz"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    profiles: ["lite", "automation", "analytics", "observability", "scale", "compatibility", "full"]
+    environment:
+      NODE_ENV: production
+      API_PORT: 4000
+      DATABASE_URL: postgres://${POSTGRES_USER:-siem}:${POSTGRES_PASSWORD:-siem}@postgres:5432/${POSTGRES_DB:-siem}
+      NATS_URL: nats://nats:4222
+      FRONTEND_ORIGIN: http://localhost:5173
+      INGEST_API_KEY: ${INGEST_API_KEY:-demo-key}
+      N8N_ALERT_WEBHOOK_URL: ${N8N_ALERT_WEBHOOK_URL:-}
+      DATA_DIR: /app/data
+    volumes:
+      - siem_api_data:/app/data
+      - archive_data:/app/archive
+    ports:
+      - "4000:4000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      nats:
+        condition: service_healthy
+    restart: unless-stopped
+
+  worker:
+    build:
+      context: .
+      dockerfile: apps/worker/Dockerfile
+    profiles: ["lite", "automation", "analytics", "observability", "scale", "compatibility", "full"]
+    environment:
+      NODE_ENV: production
+      WORKER_MODE: pipeline
+      DATABASE_URL: postgres://${POSTGRES_USER:-siem}:${POSTGRES_PASSWORD:-siem}@postgres:5432/${POSTGRES_DB:-siem}
+      NATS_URL: nats://nats:4222
+      ARCHIVE_PATH: /app/archive
+    volumes:
+      - archive_data:/app/archive
+    depends_on:
+      postgres:
+        condition: service_healthy
+      nats:
+        condition: service_healthy
+    restart: unless-stopped
+
+  dashboard:
+    build:
+      context: .
+      dockerfile: apps/dashboard/Dockerfile
+      args:
+        VITE_API_URL: http://localhost:4000
+    profiles: ["lite", "automation", "analytics", "observability", "scale", "compatibility", "full"]
+    depends_on:
+      - api
+    ports:
+      - "5173:80"
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------------------
+  # automation profile — optional; the SIEM works fully with N8N_ENABLED=false
+  # ---------------------------------------------------------------------------------------
+  n8n:
+    image: n8nio/n8n:latest
+    profiles: ["automation", "full"]
+    environment:
+      N8N_HOST: localhost
+      N8N_PORT: 5678
+      N8N_PROTOCOL: http
+      WEBHOOK_URL: http://localhost:5678/
+      GENERIC_TIMEZONE: UTC
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:-replace-with-a-long-random-secret}
+    ports:
+      - "5678:5678"
+    volumes:
+      - n8n_data:/home/node/.n8n
+    restart: unless-stopped
+
+  mailpit:
+    image: axllent/mailpit:latest
+    profiles: ["automation", "full"]
+    ports:
+      - "8025:8025"
+      - "1025:1025"
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------------------
+  # analytics profile — optional high-volume event store (adapter pending, see Phase 7)
+  # ---------------------------------------------------------------------------------------
+  clickhouse:
+    image: clickhouse/clickhouse-server:24-alpine
+    profiles: ["analytics", "full"]
+    ports:
+      - "8123:8123"
+    volumes:
+      - clickhouse_data:/var/lib/clickhouse
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------------------
+  # observability profile — optional; the core SIEM does not require these
+  # ---------------------------------------------------------------------------------------
+  prometheus:
+    image: prom/prometheus:latest
+    profiles: ["observability", "full"]
+    volumes:
+      - ./infra/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    ports:
+      - "9090:9090"
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana-oss:latest
+    profiles: ["observability", "full"]
+    ports:
+      - "3001:3000"
+    volumes:
+      - grafana_data:/var/lib/grafana
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------------------
+  # scale profile — optional; separated workers + Redis + MinIO (adapters pending, Phase 7)
+  # ---------------------------------------------------------------------------------------
+  redis:
+    image: redis:7-alpine
+    profiles: ["scale", "full"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    restart: unless-stopped
+
+  minio:
+    image: minio/minio:latest
+    profiles: ["scale", "full"]
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:-siem-minio}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:-change-this-password}
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio_data:/data
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------------------
+  # compatibility profile — optional enterprise-search/broker adapters (Phase 7)
+  # ---------------------------------------------------------------------------------------
+  opensearch:
+    image: opensearchproject/opensearch:latest
+    profiles: ["compatibility", "full"]
+    environment:
+      discovery.type: single-node
+      bootstrap.memory_lock: "true"
+      OPENSEARCH_JAVA_OPTS: -Xms1g -Xmx1g
+      DISABLE_SECURITY_PLUGIN: "true" # Local lab only. Never use this in production.
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+    ports:
+      - "9200:9200"
+    volumes:
+      - opensearch_data:/usr/share/opensearch/data
+    restart: unless-stopped
+
+  opensearch-dashboards:
+    image: opensearchproject/opensearch-dashboards:latest
+    profiles: ["compatibility", "full"]
+    environment:
+      OPENSEARCH_HOSTS: '["http://opensearch:9200"]'
+      DISABLE_SECURITY_DASHBOARDS_PLUGIN: "true"
+    ports:
+      - "5601:5601"
+    depends_on:
+      - opensearch
+    restart: unless-stopped
+
+  redpanda:
+    image: redpandadata/redpanda:latest
+    profiles: ["compatibility", "full"]
+    command:
+      - redpanda
+      - start
+      - --overprovisioned
+      - --smp=1
+      - --memory=1G
+      - --reserve-memory=0M
+      - --node-id=0
+      - --check=false
+      - --kafka-addr=PLAINTEXT://0.0.0.0:9092
+      - --advertise-kafka-addr=PLAINTEXT://redpanda:9092
+    ports:
+      - "9092:9092"
+    volumes:
+      - redpanda_data:/var/lib/redpanda/data
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  nats_data:
+  siem_api_data:
+  archive_data:
+  n8n_data:
+  clickhouse_data:
+  prometheus_data:
+  grafana_data:
+  redis_data:
+  minio_data:
+  opensearch_data:
+  redpanda_data:

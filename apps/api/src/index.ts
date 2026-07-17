@@ -1,20 +1,28 @@
 import 'dotenv/config';
 import http from 'node:http';
 import { randomUUID } from 'node:crypto';
+import { loadConfig } from '@siem/config';
+import { createLogger } from '@siem/logger';
+import { NatsBroker, subjects } from '@siem/broker';
+import { getDb } from '@siem/database';
 import cors from 'cors';
 import express from 'express';
 import { Server } from 'socket.io';
 import { z } from 'zod';
 import { generateAttackSequence } from './generator.js';
+import { registerHealthRoutes } from './health.js';
 import { normalizeLog } from './normalize.js';
 import { buildReport } from './report.js';
 import { evaluateRules } from './ruleEngine.js';
 import { Store } from './store.js';
 import type { Alert, Incident, LogEvent } from './types.js';
 
-const port = Number(process.env.PORT ?? 4000);
+const config = loadConfig();
+const logger = createLogger({ service: 'siem-api' });
+
+const port = Number(process.env.PORT ?? config.API_PORT);
 const frontendOrigin = process.env.FRONTEND_ORIGIN ?? 'http://localhost:5173';
-const ingestApiKey = process.env.INGEST_API_KEY ?? 'demo-key';
+const ingestApiKey = process.env.INGEST_API_KEY ?? config.INGEST_API_KEY;
 const dataDir = process.env.DATA_DIR ?? './data';
 const n8nAlertWebhookUrl = process.env.N8N_ALERT_WEBHOOK_URL;
 
@@ -23,8 +31,14 @@ const server = http.createServer(app);
 const io = new Server(server, { cors: { origin: frontendOrigin } });
 const store = new Store(dataDir);
 
+const db = getDb();
+const broker = new NatsBroker({ url: config.NATS_URL, user: config.NATS_USER, password: config.NATS_PASSWORD, logger });
+const subjectNames = subjects(config.NATS_STREAM_PREFIX);
+
 app.use(cors({ origin: frontendOrigin }));
 app.use(express.json({ limit: '2mb' }));
+
+registerHealthRoutes(app, { db, broker });
 
 app.get('/api/health', (_req, res) => {
   res.json({
@@ -189,7 +203,50 @@ app.use((error: unknown, _req: express.Request, res: express.Response, _next: ex
   res.status(500).json({ error: error instanceof Error ? error.message : 'Internal server error' });
 });
 
-server.listen(port, () => {
-  console.log(`SIEM API listening on http://localhost:${port}`);
-  console.log(`Frontend origin: ${frontendOrigin}`);
+async function connectBrokerWithRetry(maxAttempts = 10, delayMs = 2000): Promise<void> {
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      await broker.connect();
+      await broker.ensureStream(`${config.NATS_STREAM_PREFIX}_logs`, [
+        subjectNames.logsRaw,
+        subjectNames.logsNormalized,
+        subjectNames.logsEnriched,
+        subjectNames.logsDeadLetter
+      ]);
+      await broker.ensureStream(`${config.NATS_STREAM_PREFIX}_events`, [
+        subjectNames.alertsCreated,
+        subjectNames.alertsUpdated,
+        subjectNames.incidentsCreated,
+        subjectNames.incidentsUpdated,
+        subjectNames.auditEvents,
+        subjectNames.reportsRequested,
+        subjectNames.reportsCompleted,
+        subjectNames.sourcesHealth
+      ]);
+      return;
+    } catch (error) {
+      logger.warn({ err: error, attempt, maxAttempts }, 'NATS connection attempt failed, retrying');
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+  }
+  logger.error('Could not connect to NATS after retries; readiness checks will report not-ready until it recovers');
+}
+
+async function main(): Promise<void> {
+  await connectBrokerWithRetry();
+
+  server.listen(port, () => {
+    logger.info({ port, frontendOrigin }, 'SIEM API listening');
+  });
+}
+
+main().catch((error) => {
+  logger.error({ err: error }, 'Fatal startup error');
+  process.exit(1);
+});
+
+process.on('SIGTERM', async () => {
+  logger.info('SIGTERM received, shutting down gracefully');
+  await broker.close();
+  server.close(() => process.exit(0));
 });
