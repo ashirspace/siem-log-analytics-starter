@@ -1,0 +1,32 @@
+title: Suspicious Encoded PowerShell Execution
+id: 6d40b8f5-9701-4385-8473-b3ac32daf065
+status: experimental
+description: Detects PowerShell command lines containing encoded-command behavior.
+author: SentinelFlow Starter
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  selection_image:
+    processName|endswith:
+      - '\\powershell.exe'
+      - '\\pwsh.exe'
+  selection_command:
+    message|contains:
+      - '-EncodedCommand'
+      - '-enc '
+      - 'FromBase64String'
+  condition: selection_image and selection_command
+fields:
+  - host
+  - user
+  - processName
+  - message
+falsepositives:
+  - Legitimate administrative automation using encoded commands
+level: critical
+tags:
+  - attack.execution
+  - attack.t1059.001
+  - attack.defense-evasion
+  - attack.t1027

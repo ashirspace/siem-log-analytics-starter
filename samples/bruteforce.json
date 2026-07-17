@@ -1,0 +1,13 @@
+{
+  "timestamp": "2026-07-16T17:30:00.000Z",
+  "source": "auth-service",
+  "service": "auth-service",
+  "host": "auth-01",
+  "severity": "warning",
+  "eventType": "authentication",
+  "action": "login",
+  "outcome": "failure",
+  "user": "admin",
+  "sourceIp": "185.220.101.42",
+  "message": "Failed login for admin from 185.220.101.42"
+}

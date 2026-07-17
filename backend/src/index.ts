@@ -1,0 +1,195 @@
+import 'dotenv/config';
+import http from 'node:http';
+import { randomUUID } from 'node:crypto';
+import cors from 'cors';
+import express from 'express';
+import { Server } from 'socket.io';
+import { z } from 'zod';
+import { generateAttackSequence } from './generator.js';
+import { normalizeLog } from './normalize.js';
+import { buildReport } from './report.js';
+import { evaluateRules } from './ruleEngine.js';
+import { Store } from './store.js';
+import type { Alert, Incident, LogEvent } from './types.js';
+
+const port = Number(process.env.PORT ?? 4000);
+const frontendOrigin = process.env.FRONTEND_ORIGIN ?? 'http://localhost:5173';
+const ingestApiKey = process.env.INGEST_API_KEY ?? 'demo-key';
+const dataDir = process.env.DATA_DIR ?? './data';
+const n8nAlertWebhookUrl = process.env.N8N_ALERT_WEBHOOK_URL;
+
+const app = express();
+const server = http.createServer(app);
+const io = new Server(server, { cors: { origin: frontendOrigin } });
+const store = new Store(dataDir);
+
+app.use(cors({ origin: frontendOrigin }));
+app.use(express.json({ limit: '2mb' }));
+
+app.get('/api/health', (_req, res) => {
+  res.json({
+    status: 'ok',
+    service: 'siem-demo-backend',
+    eventsInMemory: store.events.length,
+    alertsInMemory: store.alerts.length,
+    now: new Date().toISOString()
+  });
+});
+
+app.post('/api/logs', verifyIngestKey, async (req, res, next) => {
+  try {
+    const result = await ingestOne(req.body);
+    res.status(202).json(result);
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.post('/api/logs/bulk', verifyIngestKey, async (req, res, next) => {
+  try {
+    const payloads = Array.isArray(req.body) ? req.body : [req.body];
+    const results = [];
+    for (const payload of payloads.slice(0, 1000)) results.push(await ingestOne(payload));
+    res.status(202).json({ accepted: results.length, results });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.get('/api/logs', (req, res) => {
+  const limit = Math.min(Number(req.query.limit ?? 200), 1000);
+  const severity = String(req.query.severity ?? 'all');
+  const search = String(req.query.search ?? '').toLowerCase();
+  let events = [...store.events].reverse();
+  if (severity !== 'all') events = events.filter((event) => event.severity === severity);
+  if (search) {
+    events = events.filter((event) =>
+      [event.message, event.source, event.service, event.host, event.sourceIp, event.user]
+        .filter(Boolean)
+        .some((value) => String(value).toLowerCase().includes(search))
+    );
+  }
+  res.json(events.slice(0, limit));
+});
+
+app.get('/api/alerts', (req, res) => {
+  const limit = Math.min(Number(req.query.limit ?? 100), 500);
+  const status = String(req.query.status ?? 'all');
+  let alerts = [...store.alerts].reverse();
+  if (status !== 'all') alerts = alerts.filter((alert) => alert.status === status);
+  res.json(alerts.slice(0, limit));
+});
+
+app.patch('/api/alerts/:id', (req, res) => {
+  const schema = z.object({ status: z.enum(['open', 'acknowledged', 'closed']) });
+  const patch = schema.parse(req.body);
+  const alert = store.updateAlert(req.params.id, patch);
+  if (!alert) return res.status(404).json({ error: 'Alert not found' });
+  io.emit('alert:updated', alert);
+  res.json(alert);
+});
+
+app.post('/api/incidents', (req, res) => {
+  const schema = z.object({
+    alertId: z.string(),
+    title: z.string().min(3),
+    priority: z.enum(['info', 'low', 'medium', 'high', 'critical']),
+    owner: z.string().optional(),
+    notes: z.string().optional()
+  });
+  const input = schema.parse(req.body);
+  const incident: Incident = {
+    id: randomUUID(),
+    createdAt: new Date().toISOString(),
+    alertId: input.alertId,
+    title: input.title,
+    priority: input.priority,
+    status: 'new',
+    owner: input.owner,
+    notes: input.notes
+  };
+  store.addIncident(incident);
+  io.emit('incident:new', incident);
+  res.status(201).json(incident);
+});
+
+app.get('/api/incidents', (_req, res) => {
+  res.json([...store.incidents].reverse().slice(0, 200));
+});
+
+app.get('/api/reports/summary', (req, res) => {
+  const hours = Math.min(Math.max(Number(req.query.hours ?? 24), 1), 24 * 30);
+  res.json(buildReport(store.events, store.alerts, hours));
+});
+
+app.post('/api/reports/generate', (req, res) => {
+  const hours = Math.min(Math.max(Number(req.body?.hours ?? 24), 1), 24 * 30);
+  res.json(buildReport(store.events, store.alerts, hours));
+});
+
+app.post('/api/test/generate', async (req, res, next) => {
+  try {
+    const type = String(req.body?.type ?? 'normal');
+    const payloads = generateAttackSequence(type);
+    const results = [];
+    for (const payload of payloads) results.push(await ingestOne(payload));
+    res.status(201).json({ generated: results.length, type, results });
+  } catch (error) {
+    next(error);
+  }
+});
+
+io.on('connection', (socket) => {
+  socket.emit('system:ready', {
+    connectedAt: new Date().toISOString(),
+    eventCount: store.events.length,
+    alertCount: store.alerts.length
+  });
+});
+
+async function ingestOne(input: unknown): Promise<{ event: LogEvent; alerts: Alert[] }> {
+  const event = normalizeLog(input);
+  store.addEvent(event);
+  io.emit('log:new', event);
+
+  const alerts = evaluateRules(event, { allEvents: store.events, existingAlerts: store.alerts });
+  for (const alert of alerts) {
+    store.addAlert(alert);
+    io.emit('alert:new', alert);
+    void forwardAlertToN8n(alert, event);
+  }
+
+  return { event, alerts };
+}
+
+async function forwardAlertToN8n(alert: Alert, event: LogEvent): Promise<void> {
+  if (!n8nAlertWebhookUrl) return;
+  try {
+    const response = await fetch(n8nAlertWebhookUrl, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ alert, event, source: 'siem-demo-backend' }),
+      signal: AbortSignal.timeout(5000)
+    });
+    if (!response.ok) console.warn(`n8n webhook returned ${response.status}`);
+  } catch (error) {
+    console.warn('Unable to forward alert to n8n:', error);
+  }
+}
+
+function verifyIngestKey(req: express.Request, res: express.Response, next: express.NextFunction) {
+  const provided = req.header('x-api-key');
+  if (provided !== ingestApiKey) return res.status(401).json({ error: 'Invalid or missing x-api-key' });
+  next();
+}
+
+app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  console.error(error);
+  if (error instanceof z.ZodError) return res.status(400).json({ error: 'Invalid request', issues: error.issues });
+  res.status(500).json({ error: error instanceof Error ? error.message : 'Internal server error' });
+});
+
+server.listen(port, () => {
+  console.log(`SIEM API listening on http://localhost:${port}`);
+  console.log(`Frontend origin: ${frontendOrigin}`);
+});

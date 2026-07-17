@@ -1,0 +1,38 @@
+# Example local collector configuration.
+# Mount your JSON log files into /logs and this state directory into /fluent-bit/state.
+service:
+  flush: 1
+  log_level: info
+  storage:
+    path: /fluent-bit/state
+    sync: normal
+    checksum: "off"
+    max_chunks_up: 128
+
+pipeline:
+  inputs:
+    - name: tail
+      path: /logs/*.json.log
+      tag: app.local
+      parser: json
+      db: /fluent-bit/state/tail.db
+      storage.type: filesystem
+      read_from_head: true
+
+  filters:
+    - name: modify
+      match: "*"
+      add:
+        collector: fluent-bit
+        environment: local
+
+  outputs:
+    - name: http
+      match: "*"
+      host: host.docker.internal
+      port: 4000
+      uri: /api/logs
+      format: json
+      json_date_key: timestamp
+      header:
+        - X-API-Key demo-key

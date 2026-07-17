@@ -1,0 +1,25 @@
+title: Multiple Failed Authentication Attempts From One Source
+id: 1e432ed6-e63f-4f27-9e97-9b94c5af1245
+status: experimental
+description: Detects repeated authentication failures from the same source that may indicate password guessing or brute force activity.
+author: SentinelFlow Starter
+logsource:
+  category: authentication
+  product: generic
+detection:
+  selection:
+    eventType: authentication
+    outcome: failure
+  condition: selection
+fields:
+  - user
+  - sourceIp
+  - host
+  - timestamp
+falsepositives:
+  - Forgotten passwords
+  - Misconfigured service accounts
+level: high
+tags:
+  - attack.credential-access
+  - attack.t1110

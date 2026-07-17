@@ -1,0 +1,13 @@
+{
+  "timestamp": "2026-07-16T17:32:00.000Z",
+  "source": "nginx",
+  "service": "nginx",
+  "host": "web-01",
+  "severity": "error",
+  "eventType": "web",
+  "outcome": "failure",
+  "sourceIp": "45.155.205.17",
+  "statusCode": 403,
+  "url": "/products?id=1 UNION SELECT username,password FROM users--",
+  "message": "Blocked suspicious SQL injection request"
+}
