@@ -1,0 +1,184 @@
+{
+  "id": "444f5e1d-90ea-428d-9fd7-1384847ab23c",
+  "name": "SIEM - D - Source Silence Check",
+  "nodes": [
+    {
+      "id": "schedule",
+      "name": "Schedule (every 15 minutes)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -200,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 15
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "login",
+      "name": "Login as Service Account",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        20,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.SIEM_API_BASE_URL}}/api/auth/login",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "email",
+              "value": "={{$env.SIEM_SERVICE_EMAIL}}"
+            },
+            {
+              "name": "password",
+              "value": "={{$env.SIEM_SERVICE_PASSWORD}}"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "read-source-health",
+      "name": "Read Source Health",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        0
+      ],
+      "notes": "Note: the worker's own 60s operational sweep (SOURCE-SILENCE-001) already creates an internal alert for this. This workflow is the optional external-notification layer on top of that, not a replacement for it.",
+      "parameters": {
+        "method": "GET",
+        "url": "={{$env.SIEM_API_BASE_URL}}/api/v2/sources",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "authorization",
+              "value": "=Bearer {{$json.accessToken}}"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "filter-silent",
+      "name": "Filter Silent Sources",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.2,
+      "position": [
+        460,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{$json.silent}}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "notify",
+      "name": "Notify Enabled Channel",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        680,
+        0
+      ],
+      "parameters": {
+        "fromEmail": "siem-alerts@example.local",
+        "toEmail": "={{$env.SOC_NOTIFICATION_EMAIL}}",
+        "subject": "=Source silent: {{$json.name}}",
+        "emailFormat": "text",
+        "text": "=Source \"{{$json.name}}\" ({{$json.sourceType}}) has not sent an event within its configured threshold.",
+        "options": {}
+      },
+      "credentials": {
+        "smtp": {
+          "id": "PLACEHOLDER_SMTP_CREDENTIAL_ID",
+          "name": "Mailpit (local SMTP, no auth)"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Schedule (every 15 minutes)": {
+      "main": [
+        [
+          {
+            "node": "Login as Service Account",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Login as Service Account": {
+      "main": [
+        [
+          {
+            "node": "Read Source Health",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Source Health": {
+      "main": [
+        [
+          {
+            "node": "Filter Silent Sources",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter Silent Sources": {
+      "main": [
+        [
+          {
+            "node": "Notify Enabled Channel",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

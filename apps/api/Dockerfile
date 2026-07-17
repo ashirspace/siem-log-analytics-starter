@@ -26,6 +26,6 @@ COPY --from=build /app/package.json ./package.json
 COPY --from=build /app/packages ./packages
 COPY --from=build /app/apps/api/package.json ./apps/api/package.json
 COPY --from=build /app/apps/api/dist ./apps/api/dist
-RUN mkdir -p /app/data /app/archive
+RUN mkdir -p /app/data /app/archive /app/reports
 EXPOSE 4000
 CMD ["node", "apps/api/dist/index.js"]

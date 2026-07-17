@@ -23,6 +23,7 @@ import { registerOverviewRoutes } from './routes/overview.js';
 import { registerRuleRoutes } from './routes/rules.js';
 import { registerSourceRoutes } from './routes/sources.js';
 import { registerAuditRoutes } from './routes/audit.js';
+import { registerReportRoutes } from './routes/reports.js';
 
 const config = loadConfig();
 const logger = createLogger({ service: 'siem-api' });
@@ -60,6 +61,7 @@ registerOverviewRoutes(app, { db, accessSecret: config.JWT_ACCESS_SECRET });
 registerRuleRoutes(app, { db, accessSecret: config.JWT_ACCESS_SECRET });
 registerSourceRoutes(app, { db, accessSecret: config.JWT_ACCESS_SECRET });
 registerAuditRoutes(app, { db, accessSecret: config.JWT_ACCESS_SECRET });
+registerReportRoutes(app, { db, accessSecret: config.JWT_ACCESS_SECRET, reportsPath: config.REPORTS_PATH });
 
 app.get('/api/health', (_req, res) => {
   res.json({

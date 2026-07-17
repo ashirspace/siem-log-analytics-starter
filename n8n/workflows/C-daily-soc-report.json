@@ -1,0 +1,291 @@
+{
+  "id": "7f9ce1ce-584e-4a0d-bff7-525c78ae9df4",
+  "name": "SIEM - C - Daily SOC Report",
+  "nodes": [
+    {
+      "id": "schedule",
+      "name": "Schedule (daily 07:00)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -200,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 7 * * *"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "login",
+      "name": "Login as Service Account",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        20,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.SIEM_API_BASE_URL}}/api/auth/login",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "email",
+              "value": "={{$env.SIEM_SERVICE_EMAIL}}"
+            },
+            {
+              "name": "password",
+              "value": "={{$env.SIEM_SERVICE_PASSWORD}}"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "generate-report",
+      "name": "Generate SOC Summary Report (HTML)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.SIEM_API_BASE_URL}}/api/v2/reports/generate",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "authorization",
+              "value": "=Bearer {{$json.accessToken}}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "hours",
+              "value": "24"
+            },
+            {
+              "name": "format",
+              "value": "html"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "urgent-check",
+      "name": "IF Critical Alerts > 0",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        460,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{$json.data.criticalAlerts}}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "email-urgent",
+      "name": "Email Report (urgent, to SOC lead)",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        680,
+        -80
+      ],
+      "parameters": {
+        "fromEmail": "siem-reports@example.local",
+        "toEmail": "={{$env.SOC_LEAD_EMAIL}}",
+        "subject": "=[URGENT] Daily SOC Report \u2014 {{$json.data.criticalAlerts}} critical alert(s)",
+        "emailFormat": "text",
+        "text": "={{$json.data.executiveSummary}}",
+        "options": {}
+      },
+      "credentials": {
+        "smtp": {
+          "id": "PLACEHOLDER_SMTP_CREDENTIAL_ID",
+          "name": "Mailpit (local SMTP, no auth)"
+        }
+      }
+    },
+    {
+      "id": "email-routine",
+      "name": "Email Report (routine, to SOC distribution list)",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        680,
+        80
+      ],
+      "parameters": {
+        "fromEmail": "siem-reports@example.local",
+        "toEmail": "={{$env.SOC_NOTIFICATION_EMAIL}}",
+        "subject": "Daily SOC Report",
+        "emailFormat": "text",
+        "text": "={{$json.data.executiveSummary}}",
+        "options": {}
+      },
+      "credentials": {
+        "smtp": {
+          "id": "PLACEHOLDER_SMTP_CREDENTIAL_ID",
+          "name": "Mailpit (local SMTP, no auth)"
+        }
+      }
+    },
+    {
+      "id": "archive",
+      "name": "Archive Report Reference",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        900,
+        0
+      ],
+      "notes": "Optional MinIO/S3 upload is a scale-profile follow-up; by default this just records the audit entry pointing at the report already stored under REPORTS_PATH.",
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.SIEM_API_BASE_URL}}/api/v2/audit",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "authorization",
+              "value": "=Bearer {{$node[\"Login as Service Account\"].json.accessToken}}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "action",
+              "value": "report.daily_soc_sent"
+            },
+            {
+              "name": "targetType",
+              "value": "report"
+            },
+            {
+              "name": "targetId",
+              "value": "={{$json.id}}"
+            }
+          ]
+        },
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Schedule (daily 07:00)": {
+      "main": [
+        [
+          {
+            "node": "Login as Service Account",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Login as Service Account": {
+      "main": [
+        [
+          {
+            "node": "Generate SOC Summary Report (HTML)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate SOC Summary Report (HTML)": {
+      "main": [
+        [
+          {
+            "node": "IF Critical Alerts > 0",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Critical Alerts > 0": {
+      "main": [
+        [
+          {
+            "node": "Email Report (urgent, to SOC lead)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Email Report (routine, to SOC distribution list)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email Report (urgent, to SOC lead)": {
+      "main": [
+        [
+          {
+            "node": "Archive Report Reference",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email Report (routine, to SOC distribution list)": {
+      "main": [
+        [
+          {
+            "node": "Archive Report Reference",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

@@ -1,0 +1,338 @@
+{
+  "id": "375ccc55-36d2-4298-a1c8-b56567ea07dc",
+  "name": "SIEM - A - Critical Alert Triage",
+  "nodes": [
+    {
+      "id": "webhook-siem-alert",
+      "name": "Webhook - SIEM Alert",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -200,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "siem-alert",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "validate-payload",
+      "name": "Validate + Redact Defensively",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        20,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const body = $input.first().json.body ?? $input.first().json;\nif (!body || !body.id || !body.severity || !body.title) {\n  throw new Error('Malformed alert payload: missing id/severity/title');\n}\nconst redactPattern = /(password|secret|token|apikey|api_key)\\s*[:=]\\s*\\S+/gi;\nconst safe = JSON.parse(JSON.stringify(body).replace(redactPattern, '$1=[REDACTED]'));\nreturn [{ json: safe }];"
+      }
+    },
+    {
+      "id": "severity-check",
+      "name": "IF High or Critical",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{$json.severity}}",
+              "rightValue": "high",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "or"
+        }
+      }
+    },
+    {
+      "id": "create-incident",
+      "name": "Create/Update Internal Incident",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        460,
+        -100
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.SIEM_API_BASE_URL}}/api/incidents",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-api-key",
+              "value": "={{$env.SIEM_INGEST_API_KEY}}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "alertId",
+              "value": "={{$json.id}}"
+            },
+            {
+              "name": "title",
+              "value": "={{$json.title}}"
+            },
+            {
+              "name": "priority",
+              "value": "={{$json.severity}}"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "notify-mailpit",
+      "name": "Send Email (Mailpit / SMTP)",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        680,
+        -100
+      ],
+      "parameters": {
+        "fromEmail": "siem-alerts@example.local",
+        "toEmail": "={{$env.SOC_NOTIFICATION_EMAIL}}",
+        "subject": "=[SIEM] {{$json.severity}} alert: {{$json.title}}",
+        "emailFormat": "text",
+        "text": "=Alert {{$json.id}} ({{$json.ruleId}}) fired with severity {{$json.severity}}.\n\n{{$json.explanation}}",
+        "options": {}
+      },
+      "credentials": {
+        "smtp": {
+          "id": "PLACEHOLDER_SMTP_CREDENTIAL_ID",
+          "name": "Mailpit (local SMTP, no auth)"
+        }
+      }
+    },
+    {
+      "id": "optional-ticket",
+      "name": "Optional External Ticket (disabled by default)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        900,
+        -100
+      ],
+      "disabled": true,
+      "notes": "Enable and configure only if GITHUB_TOKEN/JIRA credentials are set. Dedupe on alert id before creating a ticket.",
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.TICKETING_WEBHOOK_URL}}",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "title",
+              "value": "={{$json.title}}"
+            },
+            {
+              "name": "dedupeKey",
+              "value": "={{$json.id}}"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "record-only",
+      "name": "Set - Record Only (low/medium)",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        460,
+        100
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "name": "handling",
+              "value": "recorded-no-notification",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "audit-record",
+      "name": "Write Automation Audit Record",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        900,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.SIEM_API_BASE_URL}}/api/v2/audit",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "authorization",
+              "value": "=Bearer {{$env.SIEM_SERVICE_TOKEN}}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "action",
+              "value": "n8n.alert_triage_completed"
+            },
+            {
+              "name": "targetType",
+              "value": "alert"
+            },
+            {
+              "name": "targetId",
+              "value": "={{$json.id}}"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "respond",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.2,
+      "position": [
+        1120,
+        0
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"received\": true, \"alertId\": $json.id } }}"
+      }
+    }
+  ],
+  "connections": {
+    "Webhook - SIEM Alert": {
+      "main": [
+        [
+          {
+            "node": "Validate + Redact Defensively",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate + Redact Defensively": {
+      "main": [
+        [
+          {
+            "node": "IF High or Critical",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF High or Critical": {
+      "main": [
+        [
+          {
+            "node": "Create/Update Internal Incident",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Set - Record Only (low/medium)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create/Update Internal Incident": {
+      "main": [
+        [
+          {
+            "node": "Send Email (Mailpit / SMTP)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Email (Mailpit / SMTP)": {
+      "main": [
+        [
+          {
+            "node": "Optional External Ticket (disabled by default)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Optional External Ticket (disabled by default)": {
+      "main": [
+        [
+          {
+            "node": "Write Automation Audit Record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set - Record Only (low/medium)": {
+      "main": [
+        [
+          {
+            "node": "Write Automation Audit Record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write Automation Audit Record": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

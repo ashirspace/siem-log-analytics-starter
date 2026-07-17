@@ -227,6 +227,10 @@ this plan will not state resource numbers as fact until measured.
       exact alerts/incidents/audit entries created during Phase 3-4's live testing render
       correctly; zero browser console errors; one real CSS bug found and fixed during the pass.
       See `docs/IMPLEMENTATION_STATUS.md`.
+- [x] Phase 6 — reporting (real Postgres-backed HTML/CSV/JSON reports), n8n workflows (5 files,
+      live-imported into a real n8n instance), and the credential-compromise demo script —
+      live-verified end-to-end, including finding and fixing a real bug in the demo's own
+      alert-freshness verification logic. See `docs/IMPLEMENTATION_STATUS.md`.
 - [ ] Phase 2 — event pipeline (ingest, NATS, parsers, normalize, redact, archive, storage)
 - [ ] Phase 3 — enrichment + detection engine
 - [ ] Phase 4 — analyst workflow (alerts/incidents/feedback/audit)

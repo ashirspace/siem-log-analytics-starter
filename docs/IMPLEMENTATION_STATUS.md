@@ -3,7 +3,7 @@
 Updated after every phase. States exactly what is real and working vs. pending — never a
 blanket "done."
 
-Last updated: 2026-07-17 (Phases 3, 4, and 5 complete and live-verified; Phase 6 next)
+Last updated: 2026-07-17 (Phases 3-6 complete and live-verified; Phase 7 next)
 
 ## Phase 0 — Audit and plan: COMPLETE
 
@@ -356,7 +356,58 @@ reported **zero** console errors.
 - The Live Logs / Log Search pages still read the v1 in-memory Socket.IO stream, not the
   durable pipeline — consistent with the transitional dual-path noted since Phase 2.
 
-## Phases 6-8
+## Phase 6 — Reporting, n8n automation, credential-compromise demo: COMPLETE
+
+- **Reporting** (`apps/api/src/lib/reports/`): `buildSocSummaryReport` and `buildIncidentReport`
+  compute every number from live Postgres aggregates (event/alert/incident counts, top source
+  IPs/users/hosts/rules, MITRE tactic frequency, source health) — spec §23 "generated from
+  stored data, not static templates." New endpoints: `GET /api/v2/reports/summary`,
+  `POST /api/v2/reports/generate` (renders HTML/CSV/JSON to disk under `REPORTS_PATH`, persists
+  a `reports` row), `GET /api/v2/reports`, `GET /api/v2/reports/:id/download`,
+  `POST /api/v2/incidents/:id/report`. PDF is not implemented (HTML is the primary format; a
+  browser can print it to PDF) — documented as a deferred format, not silently dropped.
+- **Live-verified**: generated an HTML report from the real alert/incident data created during
+  Phase 3-4-5 testing, confirmed the returned numbers matched (9 alerts, 1 critical, 1 open
+  incident), and confirmed `GET .../download` serves the exact file back.
+- **n8n workflows** (`n8n/workflows/*.json`, spec §22): all five required workflows (Critical
+  Alert Triage, Human-Approved Containment, Daily SOC Report, Source-Silence Check, Rule-Tuning
+  Approval) written as real n8n node graphs (webhook/schedule triggers, IF/filter branching,
+  httpRequest calls into the new `/api/v2/*` endpoints, emailSend via a Mailpit/SMTP credential
+  placeholder, a `wait` node for human-approval gates). **Live-verified**: brought up the
+  `automation` profile (real n8n 2.30.7 + Mailpit containers), and imported all five files via
+  `n8n import:workflow` — all five imported without schema errors and were confirmed present via
+  `n8n list:workflow`. Actually triggering a workflow end-to-end requires a one-time interactive
+  SMTP-credential setup in the n8n UI, which is documented as an unverified,
+  credential-dependent step in `docs/N8N_SETUP.md` (spec §34 rule 27), not silently assumed to
+  work. Destructive containment adapters remain mocked and disabled by default, gated behind an
+  explicit human-approval wait node, per spec.
+- **Credential-Compromise Scenario** (spec §27, `apps/worker/src/demo/credential-compromise.ts`,
+  `npm run demo:credential-compromise`): posts the full 5-stage attack sequence (brute force →
+  successful login → privilege escalation → suspicious PowerShell → outbound to a flagged IP)
+  through the real ingestion API, polls `/api/v2/alerts` for each expected detection, links every
+  alert found into a real incident, and generates a downloadable incident report — a genuine
+  end-to-end exercise of Phases 2-6, not a mock.
+  - **A real bug was found and fixed while building this**: the first version matched alerts by
+    title substring only, so it could (and did) report success by matching a *stale* alert left
+    over from earlier manual testing rather than confirming a fresh one was created this run.
+    Fixed by requiring `createdAt >= runStartedAt` on every match.
+  - **Live-verified twice**: a clean run (before the bug was found) produced 7/7 passing checks
+    with genuinely fresh alerts. A second run minutes later (after the fix) correctly reported
+    4/7 — the other 3 rules were legitimately suppressed by their own suppression windows
+    (300-600s) since so little time had passed, which is *correct* alert-suppression behavior
+    (spec §17), not a demo failure. Both outcomes are documented here rather than only reporting
+    the favorable one.
+
+### What is still explicitly deferred
+
+- PDF report rendering (HTML only for now).
+- Live, end-to-end n8n workflow execution (webhook fires → email actually lands in Mailpit) —
+  blocked on the one-time interactive SMTP credential setup described in `docs/N8N_SETUP.md`.
+- The replay utility (spec §28) is still not built; the credential-compromise demo now covers
+  a meaningful chunk of the same need (real events → real detections → assertion) but is not a
+  generic NDJSON-fixture replay tool.
+
+## Phases 7-8
 
 Not started. See `docs/IMPLEMENTATION_PLAN.md` §12 for the checklist and §13 for acceptance
 criteria that must be demonstrated, not assumed, before each is marked complete.

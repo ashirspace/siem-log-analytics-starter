@@ -1,0 +1,241 @@
+{
+  "id": "2e340c37-ba07-4152-8c6d-a2f775589c6b",
+  "name": "SIEM - E - Rule Tuning Approval",
+  "nodes": [
+    {
+      "id": "webhook-recommendation",
+      "name": "Webhook - Tuning Recommendation Created",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -200,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "siem-tuning-recommendation",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "notify-reviewer",
+      "name": "Notify Rule Owner for Review",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        20,
+        0
+      ],
+      "parameters": {
+        "fromEmail": "siem-alerts@example.local",
+        "toEmail": "={{$env.SECURITY_ADMIN_EMAIL}}",
+        "subject": "=Tuning recommendation pending review: {{$json.body.recommendationType}}",
+        "emailFormat": "text",
+        "text": "={{$json.body.rationale}}",
+        "options": {}
+      },
+      "credentials": {
+        "smtp": {
+          "id": "PLACEHOLDER_SMTP_CREDENTIAL_ID",
+          "name": "Mailpit (local SMTP, no auth)"
+        }
+      }
+    },
+    {
+      "id": "wait-for-decision",
+      "name": "Wait for Analyst Decision",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "resume": "webhook",
+        "httpMethod": "POST",
+        "responseMode": "responseNode"
+      },
+      "webhookId": "siem-tuning-decision"
+    },
+    {
+      "id": "decision-check",
+      "name": "IF Approved",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        460,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{$json.body.decision}}",
+              "rightValue": "approved",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "create-rule-version",
+      "name": "Create New Rule Version",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        680,
+        -80
+      ],
+      "notes": "Never auto-modifies the live rule. Creates a new pending version; enabling it still requires the replay-test gate below and a separate explicit enable action (spec: rule changes require approval and versioning, never silent auto-apply).",
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.SIEM_API_BASE_URL}}/api/v2/rules/{{$json.body.ruleId}}/version",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "authorization",
+              "value": "=Bearer {{$env.SIEM_SERVICE_TOKEN}}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "recommendationId",
+              "value": "={{$json.body.recommendationId}}"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "run-replay-tests",
+      "name": "Run Replay Tests",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        900,
+        -80
+      ],
+      "notes": "Calls the replay utility (scripts/replay) against fixture NDJSON before the new rule version can be enabled.",
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.SIEM_API_BASE_URL}}/api/v2/rules/{{$json.body.ruleId}}/test",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "authorization",
+              "value": "=Bearer {{$env.SIEM_SERVICE_TOKEN}}"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "record-rejection",
+      "name": "Record Rejection (no change)",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        680,
+        80
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "name": "result",
+              "value": "rejected",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Webhook - Tuning Recommendation Created": {
+      "main": [
+        [
+          {
+            "node": "Notify Rule Owner for Review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notify Rule Owner for Review": {
+      "main": [
+        [
+          {
+            "node": "Wait for Analyst Decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait for Analyst Decision": {
+      "main": [
+        [
+          {
+            "node": "IF Approved",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Approved": {
+      "main": [
+        [
+          {
+            "node": "Create New Rule Version",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record Rejection (no change)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create New Rule Version": {
+      "main": [
+        [
+          {
+            "node": "Run Replay Tests",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

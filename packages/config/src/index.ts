@@ -30,6 +30,7 @@ export const envSchema = z.object({
   ARCHIVE_PROVIDER: z.enum(['filesystem', 'minio']).default('filesystem'),
   ARCHIVE_PATH: z.string().default('./archive'),
   ARCHIVE_RETENTION_DAYS: z.coerce.number().int().positive().default(90),
+  REPORTS_PATH: z.string().default('./reports'),
 
   ENRICHMENT_DATA_PATH: z.string().default('./data'),
   SIGMA_RULES_PATH: z.string().default('./rules/sigma'),

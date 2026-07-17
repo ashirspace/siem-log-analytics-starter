@@ -64,9 +64,11 @@ services:
       INGEST_API_KEY: ${INGEST_API_KEY:-demo-key}
       N8N_ALERT_WEBHOOK_URL: ${N8N_ALERT_WEBHOOK_URL:-}
       DATA_DIR: /app/data
+      REPORTS_PATH: /app/reports
     volumes:
       - siem_api_data:/app/data
       - archive_data:/app/archive
+      - reports_data:/app/reports
     ports:
       - "4000:4000"
     depends_on:
@@ -112,7 +114,7 @@ services:
     depends_on:
       - api
     ports:
-      - "5173:80"
+      - "5174:80"
     restart: unless-stopped
 
   # ---------------------------------------------------------------------------------------
@@ -260,6 +262,7 @@ volumes:
   nats_data:
   siem_api_data:
   archive_data:
+  reports_data:
   n8n_data:
   clickhouse_data:
   prometheus_data:
