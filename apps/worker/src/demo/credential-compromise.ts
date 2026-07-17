@@ -18,7 +18,18 @@ import 'dotenv/config';
 const API_BASE_URL = process.env.API_BASE_URL ?? 'http://localhost:4000';
 const INGEST_API_KEY = process.env.INGEST_API_KEY ?? 'demo-key';
 const ADMIN_EMAIL = process.env.SEED_ADMIN_EMAIL ?? 'admin@example.com';
-const ADMIN_PASSWORD = process.env.SEED_ADMIN_PASSWORD ?? 'ChangeMe123!';
+// Intentionally has no hardcoded fallback here (unlike packages/database/src/seed.ts, which
+// documents its own dev-only default) — this script only ever needs to match whatever value
+// was actually used to seed the admin account, so guessing a literal here would either
+// duplicate that secret in a second file or silently fail login with a confusing 401.
+const ADMIN_PASSWORD = process.env.SEED_ADMIN_PASSWORD;
+if (!ADMIN_PASSWORD) {
+  console.error(
+    'SEED_ADMIN_PASSWORD is not set. Set it to whatever password the stack was seeded with ' +
+      '(see packages/database/src/seed.ts\'s SEED_ADMIN_PASSWORD default) and re-run.'
+  );
+  process.exit(1);
+}
 
 const ATTACKER_IP = '203.0.113.77'; // matches the sample local threat-intel list
 const VICTIM_USER = 'jdoe';
