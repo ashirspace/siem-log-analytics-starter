@@ -4,14 +4,15 @@ import { loadConfig } from '@siem/config';
 import { createLogger } from '@siem/logger';
 import { NatsBroker, subjects } from '@siem/broker';
 import { getDb, schema } from '@siem/database';
-import { FilesystemArchiveProvider } from '@siem/archive';
+import { createArchiveProvider } from '@siem/archive';
 import {
   AssetEnrichmentProvider,
   UserEnrichmentProvider,
   createGeoIpProvider,
   createThreatIntelProvider
 } from '@siem/enrichment';
-import { PostgresCorrelationProvider } from '@siem/correlation';
+import { createCorrelationProvider, type CorrelationProvider } from '@siem/correlation';
+import { registry as metricsRegistry } from './metrics.js';
 import {
   DEFAULT_RULES,
   DetectionEngine,
@@ -68,7 +69,15 @@ async function main(): Promise<void> {
   logger.info({ subjects: subjectNames }, 'Worker connected to Postgres and NATS JetStream');
 
   if (mode === 'pipeline') {
-    const archive = new FilesystemArchiveProvider(config.ARCHIVE_PATH);
+    const archive = createArchiveProvider({
+      provider: config.ARCHIVE_PROVIDER,
+      filesystemPath: config.ARCHIVE_PATH,
+      minioEndpoint: config.MINIO_ENDPOINT,
+      minioAccessKey: config.MINIO_ACCESS_KEY,
+      minioSecretKey: config.MINIO_SECRET_KEY,
+      minioBucket: config.MINIO_BUCKET
+    });
+    logger.info({ provider: config.ARCHIVE_PROVIDER }, 'Archive provider selected');
     await broker.ensureStream(`${config.NATS_STREAM_PREFIX}_logs`, [
       subjectNames.logsRaw,
       subjectNames.logsNormalized,
@@ -103,7 +112,8 @@ async function main(): Promise<void> {
     ]);
     logger.info({ ruleCount: ruleIdByKey.size, sigmaRuleCount: sigmaAsRules.length }, 'Synced detection rules into Postgres');
 
-    const correlation = new PostgresCorrelationProvider(db);
+    const correlation = createCorrelationProvider(config.CORRELATION_PROVIDER, db, config.REDIS_URL);
+    logger.info({ provider: config.CORRELATION_PROVIDER }, 'Correlation provider selected');
     const assets = new AssetEnrichmentProvider(config.ENRICHMENT_DATA_PATH);
     const users = new UserEnrichmentProvider(config.ENRICHMENT_DATA_PATH);
     const threatIntel = createThreatIntelProvider(config.THREAT_INTEL_PROVIDER, config.ENRICHMENT_DATA_PATH);
@@ -145,10 +155,24 @@ async function main(): Promise<void> {
       res.end(JSON.stringify({ ready, mode }));
       return;
     }
+    if (req.url === '/metrics') {
+      metricsRegistry
+        .metrics()
+        .then((body) => {
+          res.writeHead(200, { 'content-type': metricsRegistry.contentType });
+          res.end(body);
+        })
+        .catch((error) => {
+          logger.error({ err: error }, 'Failed to render metrics');
+          res.writeHead(500);
+          res.end();
+        });
+      return;
+    }
     res.writeHead(404);
     res.end();
   });
-  healthServer.listen(9100, () => logger.info('Worker health endpoint listening on :9100/health'));
+  healthServer.listen(9100, () => logger.info('Worker health endpoint listening on :9100/health and :9100/metrics'));
 
   process.on('SIGTERM', async () => {
     logger.info('SIGTERM received, shutting down worker');
@@ -159,7 +183,7 @@ async function main(): Promise<void> {
 
 async function runOperationalSweep(
   tenantUuid: string,
-  correlation: PostgresCorrelationProvider,
+  correlation: CorrelationProvider,
   ruleIdByKey: Map<string, string>
 ): Promise<void> {
   try {

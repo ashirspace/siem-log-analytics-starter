@@ -26,7 +26,8 @@
     "@siem/parsers": "0.1.0",
     "@siem/redaction": "0.1.0",
     "dotenv": "^16.5.0",
-    "drizzle-orm": "^0.36.0"
+    "drizzle-orm": "^0.36.0",
+    "prom-client": "^15.1.3"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",

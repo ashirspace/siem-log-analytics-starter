@@ -3,7 +3,7 @@
 Updated after every phase. States exactly what is real and working vs. pending — never a
 blanket "done."
 
-Last updated: 2026-07-17 (Phases 3-6 complete and live-verified; Phase 7 next)
+Last updated: 2026-07-17 (Phases 3-7 complete and live-verified; Phase 8 next)
 
 ## Phase 0 — Audit and plan: COMPLETE
 
@@ -407,7 +407,58 @@ reported **zero** console errors.
   a meaningful chunk of the same need (real events → real detections → assertion) but is not a
   generic NDJSON-fixture replay tool.
 
-## Phases 7-8
+## Phase 7 — Optional profile adapters: COMPLETE
+
+Every adapter below was **live-verified against a real running instance of its backing
+service**, not just written and assumed to work:
+
+- **`RedisCorrelationProvider`** (`packages/correlation`): same `CorrelationProvider` interface
+  as the Postgres implementation, selected via `createCorrelationProvider(CORRELATION_PROVIDER,
+  db, REDIS_URL)`. 6 unit tests (using a minimal in-memory fake covering the exact ioredis
+  surface used, including TTL expiry via fake timers) since a real Redis wasn't needed to prove
+  the logic correct. Wired into `apps/worker/src/index.ts` so `CORRELATION_PROVIDER=redis`
+  genuinely switches the backend with no other code change.
+- **Prometheus metrics** (spec §25): `GET /metrics` on both `apps/api` (HTTP request counts/
+  latency, WebSocket connection gauge, auth-failure counter) and `apps/worker` (events
+  processed, parser failures, dead-letter count by stage, alerts created by rule, detection
+  latency histogram) — always available regardless of whether Prometheus/Grafana are running,
+  per spec's explicit requirement. **Live-verified**: posted a real event through the API,
+  confirmed `siem_worker_events_processed_total` and `siem_api_http_requests_total` incremented
+  correctly; started the `observability` profile (real Prometheus + Grafana containers),
+  confirmed both scrape targets report `up` with no errors via Prometheus's own API, confirmed
+  Grafana auto-provisioned the Prometheus datasource and a starter dashboard
+  (`infra/monitoring/grafana/provisioning/`) — found via Grafana's search API, not assumed.
+- **MinIO archive adapter** (`packages/archive`): `MinioArchiveProvider` implements the same
+  `ArchiveProvider` interface as the filesystem default, writing one gzip object per event
+  (object storage has no efficient append, unlike a local file) under the same
+  `raw/{tenant}/{sourceType}/{yyyy}/{mm}/{dd}/{hh}/` key prefix. **Live-verified** against a
+  real MinIO container: wrote an event, read it back byte-for-byte identical, confirmed
+  `purgeOlderThan` correctly does not delete a fresh object.
+- **ClickHouse event-store adapter** (new `packages/clickhouse`): schema migration, event
+  insert, count-since, and top-N group-by all **live-verified** against a real ClickHouse
+  container — inserted 3 synthetic events, confirmed the count and the top-source-IP ranking
+  were both exactly correct. **Honestly scoped**: this adapter is not wired into `apps/api`'s
+  routes (that requires extracting a full `EventStoreProvider` interface behind every route
+  that queries Postgres directly — a real refactor, not done here). Documented as a verified
+  foundation, not a drop-in replacement, in `docs/SCALING_PATH.md`.
+- **OpenSearch and Redpanda** (`compatibility` profile): confirmed both containers start
+  cleanly and respond correctly (`GET /` on OpenSearch returned valid cluster info; `rpk cluster
+  info` against Redpanda showed a live broker on port 9092) — proving the Compose definitions
+  are correct. No adapter code exists for either (no OpenSearch bulk-index writer, no
+  Kafka-backed `BrokerProvider`) — this matches the spec's own explicit deprioritization of this
+  profile ("Implement only after the default pipeline works... do not make OpenSearch
+  mandatory").
+- New docs: `docs/COST_OPTIMIZATION.md`, `docs/SCALING_PATH.md`.
+
+All verification containers (Redis, MinIO, ClickHouse, Prometheus, Grafana, OpenSearch,
+Redpanda, n8n, Mailpit) were stopped and removed after verification — only the `lite` profile
+(Postgres, NATS, api, worker, dashboard) runs by default, consistent with the project's
+cost-control rules.
+
+152 tests passing workspace-wide (146 + 6 new for the Redis correlation provider), full build/
+typecheck clean.
+
+## Phase 8
 
 Not started. See `docs/IMPLEMENTATION_PLAN.md` §12 for the checklist and §13 for acceptance
 criteria that must be demonstrated, not assumed, before each is marked complete.

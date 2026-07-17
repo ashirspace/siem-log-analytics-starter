@@ -10,7 +10,9 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run"
   },
-  "dependencies": {},
+  "dependencies": {
+    "minio": "^8.0.4"
+  },
   "devDependencies": {
     "typescript": "^5.8.0",
     "vitest": "^3.0.0"

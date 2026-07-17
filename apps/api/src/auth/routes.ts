@@ -10,6 +10,7 @@ import {
 } from '@siem/auth';
 import { eq, and, isNull, gt } from 'drizzle-orm';
 import { requireAuth } from './middleware.js';
+import { authFailuresTotal } from '../metrics.js';
 
 export interface AuthRoutesConfig {
   db: Database;
@@ -38,7 +39,10 @@ export function registerAuthRoutes(app: express.Express, config: AuthRoutesConfi
       const { email, password } = loginSchema.parse(req.body);
       const [user] = await config.db.select().from(schema.users).where(eq(schema.users.email, email));
 
-      if (!user || !user.active) return res.status(401).json({ error: 'Invalid email or password' });
+      if (!user || !user.active) {
+        authFailuresTotal.inc();
+        return res.status(401).json({ error: 'Invalid email or password' });
+      }
 
       if (user.lockedUntil && user.lockedUntil.getTime() > Date.now()) {
         return res.status(423).json({ error: `Account locked until ${user.lockedUntil.toISOString()}` });
@@ -52,6 +56,7 @@ export function registerAuthRoutes(app: express.Express, config: AuthRoutesConfi
           .update(schema.users)
           .set({ failedLoginAttempts: String(attempts), lockedUntil })
           .where(eq(schema.users.id, user.id));
+        authFailuresTotal.inc();
         return res.status(401).json({ error: 'Invalid email or password' });
       }
 

@@ -12,6 +12,7 @@ import {
 import { calculateRiskScore, DetectionEngine, type DetectionContext, type StoredEvent } from '@siem/detection-engine';
 import { eq } from 'drizzle-orm';
 import type { OnEventStored } from './consumer.js';
+import { alertsCreatedTotal, detectionDuration } from '../metrics.js';
 
 export interface EnrichAndDetectDeps {
   db: Database;
@@ -74,7 +75,9 @@ export function createEnrichAndDetectHandler(deps: EnrichAndDetectDeps): OnEvent
       enrichment: { assetByHost, assetByIp, user, sourceIpThreat, destinationIpThreat }
     };
 
+    const detectionStart = process.hrtime.bigint();
     const fired = await deps.engine.evaluate(detectionEvent, context);
+    detectionDuration.observe(Number(process.hrtime.bigint() - detectionStart) / 1e9);
 
     for (const { detection, rule } of fired) {
       const ruleDbId = deps.ruleIdByKey.get(rule.id);
@@ -128,6 +131,7 @@ export function createEnrichAndDetectHandler(deps: EnrichAndDetectDeps): OnEvent
       await deps.db.insert(schema.alertStatusHistory).values({ alertId: alertRow.id, toStatus: 'open', reason: 'Created by detection engine' });
 
       await deps.broker.publish(subjectNames.alertsCreated, alertRow);
+      alertsCreatedTotal.inc({ rule_id: rule.id });
       deps.logger.info({ ruleId: rule.id, alertId: alertRow.id, dedupeKey: detection.dedupeKey }, 'Alert created');
     }
   };

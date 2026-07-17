@@ -24,6 +24,7 @@ import { registerRuleRoutes } from './routes/rules.js';
 import { registerSourceRoutes } from './routes/sources.js';
 import { registerAuditRoutes } from './routes/audit.js';
 import { registerReportRoutes } from './routes/reports.js';
+import { metricsMiddleware, registerMetricsRoute, websocketConnections } from './metrics.js';
 
 const config = loadConfig();
 const logger = createLogger({ service: 'siem-api' });
@@ -45,6 +46,8 @@ const subjectNames = subjects(config.NATS_STREAM_PREFIX);
 
 app.use(cors({ origin: frontendOrigin }));
 app.use(express.json({ limit: '2mb' }));
+app.use(metricsMiddleware);
+registerMetricsRoute(app);
 
 registerHealthRoutes(app, { db, broker });
 
@@ -177,11 +180,13 @@ app.post('/api/test/generate', async (req, res, next) => {
 });
 
 io.on('connection', (socket) => {
+  websocketConnections.inc();
   socket.emit('system:ready', {
     connectedAt: new Date().toISOString(),
     eventCount: store.events.length,
     alertCount: store.alerts.length
   });
+  socket.on('disconnect', () => websocketConnections.dec());
 });
 
 async function ingestOne(input: unknown): Promise<{ event: LogEvent; alerts: Alert[] }> {

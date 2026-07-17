@@ -12,7 +12,8 @@
   },
   "dependencies": {
     "@siem/database": "0.1.0",
-    "drizzle-orm": "^0.36.0"
+    "drizzle-orm": "^0.36.0",
+    "ioredis": "^5.4.1"
   },
   "devDependencies": {
     "typescript": "^5.8.0",

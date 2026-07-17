@@ -1,0 +1,60 @@
+{
+  "title": "SIEM Starter Overview",
+  "uid": "siem-starter-overview",
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "15s",
+  "time": { "from": "now-1h", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "title": "API requests/sec by status",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "targets": [
+        { "expr": "sum(rate(siem_api_http_requests_total[1m])) by (status)", "legendFormat": "{{status}}" }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Events processed/sec",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "targets": [{ "expr": "rate(siem_worker_events_processed_total[1m])", "legendFormat": "events/sec" }]
+    },
+    {
+      "id": 3,
+      "title": "Parser failures / dead-letter (rate)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+      "targets": [
+        { "expr": "rate(siem_worker_parser_failures_total[5m])", "legendFormat": "parser failures" },
+        { "expr": "sum(rate(siem_worker_dead_letter_total[5m])) by (stage)", "legendFormat": "dead-letter: {{stage}}" }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Alerts created (rate, by rule)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+      "targets": [{ "expr": "sum(rate(siem_worker_alerts_created_total[5m])) by (rule_id)", "legendFormat": "{{rule_id}}" }]
+    },
+    {
+      "id": 5,
+      "title": "Detection engine latency (p95)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 16 },
+      "targets": [
+        { "expr": "histogram_quantile(0.95, sum(rate(siem_worker_detection_duration_seconds_bucket[5m])) by (le))", "legendFormat": "p95" }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Active WebSocket connections",
+      "type": "stat",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 16 },
+      "targets": [{ "expr": "siem_api_websocket_connections", "legendFormat": "connections" }]
+    }
+  ]
+}

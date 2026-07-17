@@ -4,19 +4,20 @@ import { getDb, schema } from '@siem/database';
 import { defaultParserRegistry, ParseError, type ParserRegistry } from '@siem/parsers';
 import { normalizeToCanonicalEvent } from '@siem/normalization';
 import { redactObject } from '@siem/redaction';
-import { FilesystemArchiveProvider } from '@siem/archive';
+import type { ArchiveProvider } from '@siem/archive';
 import type { Logger } from '@siem/logger';
 import type { CanonicalEvent } from '@siem/event-schema';
 import { ZodError } from 'zod';
 import { resolveTenantUuid } from './tenant.js';
 import type { RawLogMessage } from './raw-message.js';
+import { deadLetterTotal, eventsProcessedTotal, parserFailuresTotal } from '../metrics.js';
 
 export type StoredEventRow = typeof schema.events.$inferSelect;
 export type OnEventStored = (eventRow: StoredEventRow, event: CanonicalEvent, tenantUuid: string) => Promise<void>;
 
 export interface PipelineDeps {
   broker: BrokerProvider;
-  archive: FilesystemArchiveProvider;
+  archive: ArchiveProvider;
   streamPrefix: string;
   logger: Logger;
   registry?: ParserRegistry;
@@ -42,6 +43,7 @@ export function createPipelineHandler(deps: PipelineDeps): MessageHandler {
   const subjectNames = subjects(deps.streamPrefix);
 
   async function deadLetter(stage: string, reason: string, payload: unknown, deliveryCount: number): Promise<void> {
+    deadLetterTotal.inc({ stage });
     deps.logger.warn({ stage, reason, deliveryCount }, 'Routing message to dead letter');
     try {
       const tenantUuid = await resolveTenantUuid(db, 'default');
@@ -77,6 +79,7 @@ export function createPipelineHandler(deps: PipelineDeps): MessageHandler {
         message.parserOverride
       );
     } catch (error) {
+      parserFailuresTotal.inc();
       const reason = error instanceof ParseError ? error.message : 'Unknown parser error';
       await deadLetter('parse', reason, message, meta.deliveryCount);
       return;
@@ -169,6 +172,7 @@ export function createPipelineHandler(deps: PipelineDeps): MessageHandler {
 
     await deps.broker.publish(subjectNames.logsNormalized, redactedEvent, { msgId: redactedEvent.fingerprint });
 
+    eventsProcessedTotal.inc();
     deps.logger.debug({ eventId: redactedEvent.id, subject: meta.subject }, 'Event processed through pipeline');
 
     // A conflict (redelivery of an already-stored event) means `inserted` is empty; detection

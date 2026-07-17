@@ -231,6 +231,12 @@ this plan will not state resource numbers as fact until measured.
       live-imported into a real n8n instance), and the credential-compromise demo script —
       live-verified end-to-end, including finding and fixing a real bug in the demo's own
       alert-freshness verification logic. See `docs/IMPLEMENTATION_STATUS.md`.
+- [x] Phase 7 — optional profile adapters (Redis correlation, MinIO archive, ClickHouse event
+      store, Prometheus/Grafana observability) — every adapter live-verified against a real
+      running instance of its backing service, then torn down (only `lite` runs by default).
+      OpenSearch/Redpanda confirmed to start correctly under the `compatibility` profile with
+      no adapter code, matching the spec's own deprioritization of that profile. See
+      `docs/IMPLEMENTATION_STATUS.md`, `docs/COST_OPTIMIZATION.md`, `docs/SCALING_PATH.md`.
 - [ ] Phase 2 — event pipeline (ingest, NATS, parsers, normalize, redact, archive, storage)
 - [ ] Phase 3 — enrichment + detection engine
 - [ ] Phase 4 — analyst workflow (alerts/incidents/feedback/audit)
