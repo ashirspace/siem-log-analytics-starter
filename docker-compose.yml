@@ -60,7 +60,7 @@ services:
       API_PORT: 4000
       DATABASE_URL: postgres://${POSTGRES_USER:-siem}:${POSTGRES_PASSWORD:-siem}@postgres:5432/${POSTGRES_DB:-siem}
       NATS_URL: nats://nats:4222
-      FRONTEND_ORIGIN: http://localhost:5173
+      FRONTEND_ORIGIN: http://localhost:5174
       INGEST_API_KEY: ${INGEST_API_KEY:-demo-key}
       N8N_ALERT_WEBHOOK_URL: ${N8N_ALERT_WEBHOOK_URL:-}
       DATA_DIR: /app/data
