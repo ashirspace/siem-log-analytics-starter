@@ -213,11 +213,15 @@ this plan will not state resource numbers as fact until measured.
       Postgres storage, dead-letter path) — verified end-to-end against the live Docker stack,
       including a live test proving a secret embedded in a message never reaches Postgres or
       the raw archive. See `docs/IMPLEMENTATION_STATUS.md`.
-- [~] Phase 3 — enrichment + detection engine — code complete, 141 tests passing, builds/
-      typechecks clean; live Docker verification of the new wiring (enrichment data mounts,
-      Sigma rule loading, alert creation) is pending (stack was stopped before that pass could
-      run — see `docs/IMPLEMENTATION_STATUS.md`). Not yet claimed as verified in the same sense
-      as Phase 1-2.
+- [x] Phase 3 — enrichment + detection engine — 146 tests passing; live-verified against the
+      Docker stack (brute-force, distinct-actor threshold, and precursor-marker correlation
+      rules all fired correctly on real ingested events; rule sync + Sigma loading confirmed).
+      See `docs/IMPLEMENTATION_STATUS.md`.
+- [x] Phase 4 — analyst workflow (JWT auth, `/api/v2/alerts`, `/api/v2/incidents`, feedback →
+      tuning recommendations, audit trail) — live-verified in the same Docker session: login,
+      status transitions, feedback-driven tuning recommendations, incident linking, and audit
+      log ordering all confirmed against real Postgres data, including surviving a full
+      container restart. See `docs/IMPLEMENTATION_STATUS.md`.
 - [ ] Phase 2 — event pipeline (ingest, NATS, parsers, normalize, redact, archive, storage)
 - [ ] Phase 3 — enrichment + detection engine
 - [ ] Phase 4 — analyst workflow (alerts/incidents/feedback/audit)

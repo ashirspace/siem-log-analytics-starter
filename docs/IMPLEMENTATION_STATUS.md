@@ -3,7 +3,7 @@
 Updated after every phase. States exactly what is real and working vs. pending — never a
 blanket "done."
 
-Last updated: 2026-07-17 (Phase 3 code complete, live verification pending; stack stopped at user's request)
+Last updated: 2026-07-17 (Phases 3 and 4 complete and live-verified; Phase 5 next)
 
 ## Phase 0 — Audit and plan: COMPLETE
 
@@ -170,12 +170,11 @@ read the in-memory store.
 - Replay utility (spec §28: read NDJSON, run through the real pipeline, diff against expected
   alerts) is deferred to Phase 3, once there are alerts to diff against.
 
-## Phase 3 — Enrichment and detection engine: CODE COMPLETE, LIVE VERIFICATION PENDING
+## Phase 3 — Enrichment and detection engine: COMPLETE
 
-Everything below builds clean, typechecks clean, and passes 141 unit tests across the
-workspace — but unlike Phase 1-2, this phase has **not yet been exercised against a live Docker
-stack**: the stack was stopped (at the user's request) before that verification pass ran. This
-section is deliberately marked differently from Phase 1-2's "COMPLETE" to keep that honest.
+Builds clean, typechecks clean, 146 unit tests passing, **and now live-verified** against a
+rebuilt `lite` Docker stack (the stack was briefly stopped per the user's request, then brought
+back up for a combined Phase 3+4 verification pass — see the live-test log below).
 
 New packages:
 
@@ -190,15 +189,16 @@ New packages:
   since this project ships no real GeoIP database. 19 tests.
 - **`packages/correlation`**: Postgres-backed `CorrelationProvider` — suppression/cooldown
   windows and arbitrary sequence state (`correlation_state` table, now with a
-  `(tenant_id, key)` unique index for upsert). No automated tests yet (needs a live Postgres,
-  same limitation as the Phase 2 worker consumer) — to be exercised in the deferred live pass.
+  `(tenant_id, key)` unique index for upsert). No automated unit test (needs a live Postgres),
+  but exercised thoroughly by the live pass below — its `isSuppressed`/`recordFire`/`getState`/
+  `setState` methods are exactly what made the correlation-rule live test work.
 - **`packages/detection-engine`**: the `DetectionEngine` + 29 rule IDs (14 pattern, 8 threshold,
   5 correlation) covering all 25 mandatory spec §15 categories, a documented 0-100 risk-scoring
   formula, and a Sigma subset loader + adapter that runs Sigma rules through the same engine as
   native rules. Full detail in `docs/DETECTION_ENGINE.md` and `docs/SIGMA_SUPPORT.md`. 45 tests
   cover every pattern and enrichment-context rule (positive/negative/boundary); threshold and
-  correlation rules query Postgres directly and are covered only by code review + the pending
-  live pass, not `npm test`.
+  correlation rules query Postgres directly and were verified live instead (below), not by
+  `npm test`.
 - **`apps/worker` wiring**: after an event is stored, `enrich-and-detect.ts` runs asset/user/
   threat-intel enrichment, writes a base risk score onto the event, runs the full
   `DetectionEngine` (native + Sigma rules), and for every non-suppressed detection creates a
@@ -215,30 +215,90 @@ New packages:
   extending the threshold-query helper with `severityIn`/`source`/`httpStatusIn`/`httpStatusGte`
   filters before any of this ran against real data.
 
-### What is explicitly still pending before Phase 3 can be called verified
+### Live verification performed (Phase 3)
 
-- Live Docker pass: bring the `lite` profile back up, confirm the `enrichment-data` and
-  `sigma-rules` volume mounts resolve inside the worker container, confirm rule sync populates
-  the `rules` table, post events that should trigger a threshold rule (e.g. 5 failed logins)
-  and a correlation rule (failed logins then a success), and confirm real `alerts` rows and
-  `siem.alerts.created` messages appear.
-- `packages/correlation`'s Postgres-backed suppression/state logic has no automated test.
-- The replay utility (spec §28) is still deferred — now that alerts exist, Phase 4/8 can build
-  it meaningfully (feed NDJSON fixtures through parse→normalize→redact→enrich→detect and diff
-  against expected alerts).
-- The API's `GET /api/alerts` still reads the old in-memory store, not the new `alerts` table —
-  that cutover is Phase 4.
+Rebuilt the full `lite` Docker stack from scratch. Worker startup log confirmed
+`ruleCount: 31, sigmaRuleCount: 2` (29 native + 2 Sigma rules synced into Postgres); confirmed
+via `psql` that all 31 rows exist in the `rules` table with correct `rule_type`/`severity`.
 
-## Phases 4-8
+- Posted 5 failed logins from 5 *different* source IPs for the same user: `AUTH-BRUTE-FORCE-001`
+  correctly did **not** fire (no single IP repeated), `AUTH-ONE-USER-MANY-IPS-001` correctly
+  fired once the 3rd distinct IP was seen, and the Sigma-adapted rule fired once per event (its
+  underlying YAML has no threshold logic — it is a plain equality selector — so this is correct
+  behavior for what that rule actually specifies, not a bug in the loader).
+- Posted 5 failed logins from the *same* IP followed by a success from that IP:
+  `AUTH-BRUTE-FORCE-001` fired with `event_count: 5`, and — proving the precursor-marker
+  correlation mechanism genuinely works — `AUTH-SUCCESS-AFTER-FAILURES-001` fired as a
+  `critical`-severity correlated alert immediately after.
+- Restarted every container: alert and incident rows (verified counts) survived.
+
+Phase 3 is now verified in the same sense Phase 1-2 were — not just unit-tested.
+
+## Phase 4 — Analyst workflow: COMPLETE
+
+Real JWT authentication and Postgres-backed alert/incident endpoints, live-verified in the same
+Docker session as Phase 3 above:
+
+- **`packages/auth` now wired into `apps/api`**: `POST /api/auth/login` (bcrypt verify, account
+  lockout after 5 failed attempts for 15 minutes), `POST /api/auth/refresh` (rotates the opaque
+  refresh token — the old one is revoked, a new one issued, only the hash ever persisted),
+  `POST /api/auth/logout`, `GET /api/auth/me`. `requireAuth`/`requirePermission` middleware
+  verify the JWT and check the 6-role RBAC table from Phase 1.
+- **`/api/v2/alerts`**: list (tenant + status filter), get-by-id (with linked events, comments,
+  status history, feedback), `PATCH .../status` (writes `alert_status_history` + `audit_log`,
+  emits `alert:updated` over Socket.IO and `siem.alerts.updated` over NATS), `PATCH .../assign`,
+  `POST .../comments`, `POST .../feedback` (creates a `feedback` row and, via
+  `apps/api/src/lib/tuning.ts`'s deterministic mapping, a `tuning_recommendations` row for
+  every feedback type except `true_positive`). 6 unit tests on the tuning-suggestion logic
+  (`apps/api/src/lib/__tests__/tuning.test.ts`); the routes themselves were verified live.
+- **`/api/v2/incidents`**: create (optionally linking existing alerts), list, get-by-id (with
+  linked alerts/comments/evidence), patch (status/priority/owner/notes; sets `closedAt`
+  automatically when status becomes `closed`), comments, evidence, additional alert linking.
+- **Audit trail**: every mutating v2 route calls `recordAudit()` — verified live: `audit_log`
+  contained exactly `alert.status_changed`, `alert.feedback_submitted`, `incident.created` after
+  the corresponding calls, in order.
+- Mounted under `/api/v2/*` deliberately, alongside the still-untouched `/api/logs`,
+  `/api/alerts` v1 endpoints the current dashboard reads — same transitional-dual-path strategy
+  as Phase 2/3, cut over in Phase 5 when the dashboard is rebuilt.
+
+### Live verification performed (Phase 4)
+
+Using the alerts created during the Phase 3 live pass: logged in as the seeded
+`admin@example.com` super_admin, called `GET /api/auth/me` and got back the correct decoded
+claims; changed an alert's status `open` → `acknowledged` and confirmed the response and a
+follow-up `GET` reflected it; submitted `true_positive` feedback and confirmed
+`tuningRecommendation: null` (correct — no tuning needed for a confirmed true positive);
+submitted `false_positive` feedback on a different alert and confirmed a real
+`tuning_recommendations` row was created with `recommendationType: increase_threshold_or_allowlist`;
+created an incident linked to an alert and confirmed `GET /api/v2/incidents/:id` returned the
+correct `alertLinks` entry; confirmed all three actions appear in `audit_log` in the right
+order; restarted every container and confirmed the alert, incident, and audit rows all
+survived.
+
+### What is still explicitly deferred
+
+- The replay utility (spec §28: NDJSON → real pipeline → diff against expected alerts) — now
+  that alerts genuinely exist, this is the natural next verification tool to build, deferred to
+  Phase 8.
+- RBAC was exercised only for `super_admin` (the seeded user); a live test proving a lower-
+  privilege role gets a 403 from `requirePermission` has not been run (the logic mirrors the
+  already-unit-tested `packages/auth` RBAC table, but the live wiring itself is unverified).
+- The API's v1 `GET /api/alerts`/`GET /api/incidents` still read the old in-memory store, not
+  the new Postgres tables — that cutover, plus rebuilding the dashboard to call `/api/v2/*`
+  with real login, is Phase 5.
+
+## Phases 5-8
 
 Not started. See `docs/IMPLEMENTATION_PLAN.md` §12 for the checklist and §13 for acceptance
 criteria that must be demonstrated, not assumed, before each is marked complete.
 
 ## Known limitations right now
 
-- Ingestion (API read paths) and reporting are still the original in-memory demo logic — real
-  for what they do, but not durable. Detection now runs for real on the durable pipeline
-  (Phase 3), but the dashboard/API still can't see those alerts yet (Phase 4 cutover).
+- The dashboard and v1 `GET /api/alerts`/`/api/incidents`/`/api/logs` still read the original
+  in-memory demo store, not the new Postgres-backed pipeline/alerts/incidents — real detection
+  now runs durably (Phase 3) and has a full real API (Phase 4), but nothing user-facing shows
+  it yet. That cutover is Phase 5.
+- Reporting is still the original in-memory demo logic.
 - `nats` npm package is deprecated upstream in favor of `@nats-io/transport-node`; functionally
   fine today, flagged here as a future dependency migration, not a correctness issue.
 - Resource usage has not been measured yet (`docker stats`) — `docs/COST_OPTIMIZATION.md` does

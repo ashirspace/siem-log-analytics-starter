@@ -16,6 +16,9 @@ import { buildReport } from './report.js';
 import { evaluateRules } from './ruleEngine.js';
 import { Store } from './store.js';
 import type { Alert, Incident, LogEvent } from './types.js';
+import { registerAuthRoutes } from './auth/routes.js';
+import { registerAlertRoutes } from './routes/alerts.js';
+import { registerIncidentRoutes } from './routes/incidents.js';
 
 const config = loadConfig();
 const logger = createLogger({ service: 'siem-api' });
@@ -39,6 +42,16 @@ app.use(cors({ origin: frontendOrigin }));
 app.use(express.json({ limit: '2mb' }));
 
 registerHealthRoutes(app, { db, broker });
+
+registerAuthRoutes(app, {
+  db,
+  accessSecret: config.JWT_ACCESS_SECRET,
+  refreshSecret: config.JWT_REFRESH_SECRET,
+  accessTtl: config.JWT_ACCESS_TTL,
+  refreshTtlSeconds: 7 * 24 * 60 * 60
+});
+registerAlertRoutes(app, { db, io, broker, streamPrefix: config.NATS_STREAM_PREFIX, accessSecret: config.JWT_ACCESS_SECRET });
+registerIncidentRoutes(app, { db, io, broker, streamPrefix: config.NATS_STREAM_PREFIX, accessSecret: config.JWT_ACCESS_SECRET });
 
 app.get('/api/health', (_req, res) => {
   res.json({
