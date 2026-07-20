@@ -15,6 +15,7 @@ import { SourcesPage } from './pages/Sources';
 import { AuditTrailPage } from './pages/AuditTrail';
 import { ReportsPage } from './pages/Reports';
 import { AnalystFeedbackPage } from './pages/AnalystFeedback';
+import { SettingsPage } from './pages/Settings';
 
 export default function App() {
   const connected = useConnectionStatus();
@@ -41,6 +42,7 @@ export default function App() {
         <Route path="sources" element={<SourcesPage />} />
         <Route path="audit" element={<AuditTrailPage />} />
         <Route path="reports" element={<ReportsPage />} />
+        <Route path="settings" element={<SettingsPage />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

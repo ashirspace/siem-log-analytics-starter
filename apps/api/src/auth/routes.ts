@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { schema, type Database } from '@siem/database';
 import {
   generateRefreshToken,
+  hashPassword,
   hashRefreshToken,
   signAccessToken,
   verifyPassword,
@@ -27,6 +28,7 @@ export interface AuthRoutesConfig {
 
 const loginSchema = z.object({ email: z.string().email(), password: z.string().min(1) });
 const refreshSchema = z.object({ refreshToken: z.string().min(1) });
+const changePasswordSchema = z.object({ currentPassword: z.string().min(1), newPassword: z.string().min(8) });
 
 /**
  * Minimal but real auth surface (spec §19/§24): password verification with account lockout
@@ -136,6 +138,28 @@ export function registerAuthRoutes(app: express.Express, config: AuthRoutesConfi
 
   app.get('/api/auth/me', requireAuth(config.accessSecret), (req, res) => {
     res.json(req.user);
+  });
+
+  app.patch('/api/auth/me/password', requireAuth(config.accessSecret), async (req, res, next) => {
+    try {
+      const { currentPassword, newPassword } = changePasswordSchema.parse(req.body);
+      const [user] = await config.db.select().from(schema.users).where(eq(schema.users.id, req.user!.sub));
+      if (!user) return res.status(404).json({ error: 'User not found' });
+
+      const validPassword = await verifyPassword(currentPassword, user.passwordHash);
+      if (!validPassword) return res.status(401).json({ error: 'Current password is incorrect' });
+
+      const passwordHash = await hashPassword(newPassword);
+      await config.db.update(schema.users).set({ passwordHash, updatedAt: new Date() }).where(eq(schema.users.id, user.id));
+
+      // A password change invalidates every other session — the caller's current access token
+      // stays valid until it naturally expires (15m by default), but no refresh token can renew it.
+      await config.db.update(schema.refreshTokens).set({ revokedAt: new Date() }).where(eq(schema.refreshTokens.userId, user.id));
+
+      res.status(204).send();
+    } catch (error) {
+      next(error);
+    }
   });
 }
 

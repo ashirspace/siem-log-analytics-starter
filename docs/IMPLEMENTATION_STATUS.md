@@ -540,6 +540,34 @@ Checklist actually executed against the fresh, empty stack (not assumed):
   ports during the isolated test) was restarted afterward and confirmed healthy with all of its
   pre-existing data intact (35 events, 22 alerts preserved across the stop/start cycle).
 
+## Settings page (post-Phase-8, after the SentinelFlow audit review)
+
+The audit noted a settings page didn't exist because "there's nothing user-configurable to
+surface there yet." Two things were genuinely missing and settings-shaped: self-service password
+change (no user could ever change their own password before this — only the seeded default
+existed) and any way to create additional analyst accounts (previously only possible by editing
+`packages/database/src/seed.ts` and redeploying).
+
+- **My account** (any authenticated user): `PATCH /api/auth/me/password` verifies the current
+  password, hashes and stores the new one, and revokes every refresh token for that user —
+  a password change now genuinely invalidates other sessions, not just cosmetically succeeds.
+  The dashboard's new `/settings` page has a change-password form that logs the user out and
+  redirects to `/login` on success (their own refresh token was just revoked, so this avoids a
+  confusing state where the UI looks logged in but every background refresh will 401).
+- **User management** (`super_admin` only, via the existing `users:manage` permission):
+  `apps/api/src/routes/users.ts` — `GET`/`POST /api/v2/users`, `PATCH /api/v2/users/:id` for
+  role/active/displayName. Password hashes are never selected or returned by any of these
+  routes. An admin is explicitly blocked from modifying their own row through this endpoint
+  (`400`, with a message pointing at the "My account" section instead) to prevent an accidental
+  self-lockout via a role change or deactivation.
+- **Live-verified end to end**: created a real test user via the admin API, logged in with the
+  temporary password, changed it through the self-service endpoint, confirmed the old refresh
+  token was rejected (`401`), the old password no longer worked (`401`), and the new password
+  did (`200`). Then, as admin, promoted the test user's role and deactivated it, confirmed the
+  deactivated account was rejected at login (`401`), confirmed admin self-modification is
+  blocked (`400`), reactivated it, and confirmed a `soc_manager` (lacks `users:manage`) gets a
+  real `403` on `GET /api/v2/users`. Test user deleted afterward.
+
 ## Rule editing/versioning/approval (post-Phase-8, after the SentinelFlow audit review)
 
 The biggest remaining product gap: rules were fully read-only in the dashboard. Rather than

@@ -157,6 +157,18 @@ export interface TuningRecommendationEntry {
   reviewerEmail: string | null;
 }
 
+export type UserRole = 'super_admin' | 'security_admin' | 'soc_manager' | 'soc_analyst' | 'read_only' | 'integration_service';
+
+export interface UserAccount {
+  id: string;
+  email: string;
+  role: UserRole;
+  displayName: string | null;
+  active: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface OverviewData {
   totalEvents: number;
   eventsPerSecondLastHour: number;

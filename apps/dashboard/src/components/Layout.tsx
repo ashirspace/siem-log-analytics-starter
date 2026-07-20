@@ -10,7 +10,8 @@ const NAV_ITEMS = [
   { to: '/feedback', label: 'Feedback' },
   { to: '/sources', label: 'Sources' },
   { to: '/audit', label: 'Audit Trail' },
-  { to: '/reports', label: 'Reports' }
+  { to: '/reports', label: 'Reports' },
+  { to: '/settings', label: 'Settings' }
 ];
 
 export function Layout({ connected }: { connected: boolean }) {
