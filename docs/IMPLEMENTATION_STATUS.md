@@ -560,6 +560,19 @@ Two items from the audit's "roadmap" product list:
   and manually inflating the PDF's compressed content stream confirmed the actual report text
   ("SOC Summary Report", the real generated-at timestamp, the real executive summary sentence)
   is embedded, not a blank template.
+- **Analyst feedback history page**: feedback (`true_positive`/`false_positive`/etc.) and the
+  tuning recommendations it triggers were only ever visible one alert or one rule at a time
+  (`GET /api/v2/rules/:id`'s embedded arrays). Added `apps/api/src/routes/feedback.ts`:
+  `GET /api/v2/feedback` (tenant-wide, joined with alert title/severity, rule key/name, analyst
+  email — `alerts:read`) and `GET /api/v2/tuning-recommendations` /
+  `PATCH /api/v2/tuning-recommendations/:id` (the latter gated behind the existing
+  `rules:approve` permission, only `super_admin`/`security_admin`). New `/feedback` dashboard
+  page lists both, with Approve/Reject buttons on pending recommendations. Live-verified against
+  real data already in the stack (from the credential-compromise demo's feedback submissions):
+  listed 2 feedback entries and 1 pending recommendation with correct joins, approved that
+  recommendation and confirmed `status`/`reviewedBy`/`reviewerEmail` updated correctly, and
+  confirmed a `read_only` test user can list recommendations (`200`) but gets a real `403`
+  trying to approve one.
 
 ## Production-hardening pass (post-Phase-8, after the SentinelFlow audit review)
 

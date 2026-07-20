@@ -104,6 +104,36 @@ export interface AuditLogEntry {
   createdAt: string;
 }
 
+export type FeedbackType = 'true_positive' | 'false_positive' | 'expected_activity' | 'duplicate' | 'needs_more_data';
+
+export interface FeedbackHistoryEntry {
+  id: string;
+  feedbackType: FeedbackType;
+  reason: string | null;
+  createdAt: string;
+  alertId: string;
+  alertTitle: string;
+  alertSeverity: SeverityV2;
+  ruleId: string;
+  ruleKey: string;
+  ruleName: string;
+  analystEmail: string | null;
+}
+
+export type TuningRecommendationStatus = 'pending' | 'approved' | 'rejected';
+
+export interface TuningRecommendationEntry {
+  id: string;
+  recommendationType: string;
+  rationale: string;
+  status: TuningRecommendationStatus;
+  createdAt: string;
+  ruleId: string;
+  ruleKey: string;
+  ruleName: string;
+  reviewerEmail: string | null;
+}
+
 export interface OverviewData {
   totalEvents: number;
   eventsPerSecondLastHour: number;

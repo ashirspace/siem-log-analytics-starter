@@ -20,6 +20,7 @@ import { registerRuleRoutes } from './routes/rules.js';
 import { registerSourceRoutes } from './routes/sources.js';
 import { registerAuditRoutes } from './routes/audit.js';
 import { registerReportRoutes } from './routes/reports.js';
+import { registerFeedbackRoutes } from './routes/feedback.js';
 import { registerLegacyRoutes } from './routes/legacy.js';
 import { metricsMiddleware, registerMetricsRoute, websocketConnections } from './metrics.js';
 import { resolveDefaultTenantUuid } from './lib/tenant.js';
@@ -64,6 +65,7 @@ registerRuleRoutes(app, { db, accessSecret: config.JWT_ACCESS_SECRET });
 registerSourceRoutes(app, { db, accessSecret: config.JWT_ACCESS_SECRET });
 registerAuditRoutes(app, { db, accessSecret: config.JWT_ACCESS_SECRET });
 registerReportRoutes(app, { db, accessSecret: config.JWT_ACCESS_SECRET, reportsPath: config.REPORTS_PATH });
+registerFeedbackRoutes(app, { db, accessSecret: config.JWT_ACCESS_SECRET });
 registerLegacyRoutes(app, { db, io });
 
 app.get('/api/health', (_req, res) => {

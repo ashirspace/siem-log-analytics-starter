@@ -7,6 +7,7 @@ const NAV_ITEMS = [
   { to: '/alerts', label: 'Alerts' },
   { to: '/incidents', label: 'Incidents' },
   { to: '/rules', label: 'Rules' },
+  { to: '/feedback', label: 'Feedback' },
   { to: '/sources', label: 'Sources' },
   { to: '/audit', label: 'Audit Trail' },
   { to: '/reports', label: 'Reports' }
