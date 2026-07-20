@@ -540,6 +540,45 @@ Checklist actually executed against the fresh, empty stack (not assumed):
   ports during the isolated test) was restarted afterward and confirmed healthy with all of its
   pre-existing data intact (35 events, 22 alerts preserved across the stop/start cycle).
 
+## Rule editing/versioning/approval (post-Phase-8, after the SentinelFlow audit review)
+
+The biggest remaining product gap: rules were fully read-only in the dashboard. Rather than
+pretend to offer full rule-authoring (rewriting a pattern/threshold/correlation predicate from a
+UI is a materially different, much bigger feature), this scopes to the tunable knobs the
+detection engine can honestly apply without a code deploy: `enabled`, `severity`, `confidence`,
+`suppressionWindowSeconds`, plus the guidance text fields. The rule's actual match logic stays
+code-defined, and the UI says so.
+
+- **The detection engine now actually reads these live from Postgres.** Before this change,
+  `apps/worker`'s `DetectionEngine` only ever used the static in-code `Rule.metadata` object —
+  the `rules` table's `enabled`/`severity`/`confidence` columns were written once at sync time
+  and then never consulted again, meaning any hypothetical "edit" would have been purely
+  cosmetic. Fixed by adding `RuleOverride` (`packages/detection-engine/src/types.ts`) and having
+  `DetectionEngine.evaluate()` accept a live `getOverrides()` accessor: a disabled rule is now
+  skipped entirely, and an overridden severity/confidence/suppression-window flows through to
+  the alert exactly as if the rule had shipped that way in code. `apps/worker/src/index.ts`
+  refreshes this map from Postgres every 30 seconds, so an approved edit takes effect without a
+  worker restart. 4 new unit tests in `packages/detection-engine/src/__tests__/
+  registry-overrides.test.ts` cover: no override, a disabling override, an unrelated rule with
+  no entry, and a full severity/confidence/suppression override.
+- **Versioned approval workflow**: `POST /api/v2/rules/:id/versions` (`rules:write`) proposes a
+  change as a new `rule_versions` row (`status: 'pending'`), without touching the live `rules`
+  row. `PATCH /api/v2/rule-versions/:versionId` (`rules:approve` — only `super_admin`/
+  `security_admin` per the existing RBAC table) applies the change to `rules` and bumps
+  `currentVersion` on approval, or just marks it rejected with no effect. `GET /api/v2/rules/:id/
+  versions` lists the full history. The Rule Detail page gained a propose-edit form (pre-filled
+  with current values, only sends the diff) and a version-history list with Approve/Reject
+  buttons on pending versions.
+- **Live-verified, not just unit-tested**: proposed changing `WEB-SQLI-001` from
+  `high`/`80` confidence to `critical`/`99`, approved it, confirmed the `rules` row updated,
+  waited for the worker's 30-second refresh window, then fired a real SQL-injection test event
+  and confirmed the *new* alert came back `critical`/`99` while every alert created before the
+  edit stayed `high`/`80` — proof the change has a genuine detection-time effect, not just a
+  changed number in a table. Also confirmed RBAC: `soc_analyst` (has `rules:read` but not
+  `rules:write`) gets a real `403` proposing an edit; the test rule was reverted back to its
+  original values afterward via the same approve workflow (visible as v1→v2→v3 in its own
+  version history).
+
 ## Product/UX polish pass (post-Phase-8, after the SentinelFlow audit review)
 
 Two items from the audit's "roadmap" product list:

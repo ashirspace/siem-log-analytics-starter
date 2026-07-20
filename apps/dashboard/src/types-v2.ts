@@ -77,10 +77,33 @@ export interface RuleV2 {
   confidence: number;
   enabled: boolean;
   currentVersion: number;
+  suppressionWindowSeconds: number;
   mitreTactics: string[];
   mitreTechniques: string[];
   falsePositiveGuidance: string | null;
   recommendedAction: string | null;
+}
+
+export type RuleVersionStatus = 'pending' | 'approved' | 'rejected';
+
+export interface RuleEditableFields {
+  enabled?: boolean;
+  severity?: SeverityV2;
+  confidence?: number;
+  suppressionWindowSeconds?: number;
+  description?: string;
+  falsePositiveGuidance?: string;
+  recommendedAction?: string;
+}
+
+export interface RuleVersionEntry {
+  id: string;
+  ruleId: string;
+  version: number;
+  definition: { changes: RuleEditableFields; proposedBy: string };
+  status: RuleVersionStatus;
+  approvedBy: string | null;
+  createdAt: string;
 }
 
 export interface SourceV2 {

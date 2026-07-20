@@ -20,9 +20,10 @@ import {
   checkSourceSilence,
   loadSigmaDirectory,
   operationalRuleMetadata,
-  sigmaRuleToRule
+  sigmaRuleToRule,
+  type RuleOverride
 } from '@siem/detection-engine';
-import { sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { createPipelineHandler } from './pipeline/consumer.js';
 import { createEnrichAndDetectHandler } from './pipeline/enrich-and-detect.js';
 import { resolveTenantUuid } from './pipeline/tenant.js';
@@ -118,7 +119,31 @@ async function main(): Promise<void> {
     const users = new UserEnrichmentProvider(config.ENRICHMENT_DATA_PATH);
     const threatIntel = createThreatIntelProvider(config.THREAT_INTEL_PROVIDER, config.ENRICHMENT_DATA_PATH);
     const geoIp = createGeoIpProvider(config.GEOIP_PROVIDER, config.MAXMIND_DB_PATH);
-    const engine = new DetectionEngine(allRules);
+
+    let ruleOverrides = new Map<string, RuleOverride>();
+    async function refreshRuleOverrides(): Promise<void> {
+      try {
+        const rows = await db.select().from(schema.rules).where(eq(schema.rules.tenantId, tenantUuid));
+        const next = new Map<string, RuleOverride>();
+        for (const row of rows) {
+          next.set(row.ruleKey, {
+            enabled: row.enabled,
+            severity: row.severity,
+            confidence: row.confidence,
+            suppressionWindowSeconds: row.suppressionWindowSeconds
+          });
+        }
+        ruleOverrides = next;
+      } catch (error) {
+        logger.warn({ err: error }, 'Failed to refresh rule overrides from Postgres (keeping previous values)');
+      }
+    }
+    await refreshRuleOverrides();
+    const ruleOverridesRefreshMs = 30_000;
+    setInterval(() => void refreshRuleOverrides(), ruleOverridesRefreshMs);
+    logger.info({ intervalMs: ruleOverridesRefreshMs }, 'Rule overrides (enabled/severity/confidence/suppression) refresh scheduled');
+
+    const engine = new DetectionEngine(allRules, () => ruleOverrides);
 
     const onEventStored = createEnrichAndDetectHandler({
       db,

@@ -64,3 +64,18 @@ export interface Rule {
   metadata: RuleMetadata;
   evaluate(event: StoredEvent, context: DetectionContext): Promise<Detection | null>;
 }
+
+/**
+ * The subset of a rule's tunable knobs an analyst can change through the dashboard's
+ * edit/approval workflow without a code deploy — everything else (the actual pattern/threshold/
+ * correlation predicate) stays code-defined, which the UI states explicitly rather than
+ * pretending a full rule-authoring surface exists. Sourced live from the `rules` Postgres table
+ * (packages/database/src/schema/rules.ts), refreshed periodically by the worker so an approved
+ * edit takes effect without a restart.
+ */
+export interface RuleOverride {
+  enabled: boolean;
+  severity: Severity;
+  confidence: number;
+  suppressionWindowSeconds: number;
+}
