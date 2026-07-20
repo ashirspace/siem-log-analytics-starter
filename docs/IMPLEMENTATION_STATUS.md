@@ -119,8 +119,10 @@ New packages, all built and unit-tested, then verified live against the running 
   routed to `dead_letter_events` + `siem.logs.dead_letter` immediately; archive/Postgres/broker
   I/O failures are treated as transient and rethrown so the broker's bounded-retry-with-backoff
   handles them.
-- **`apps/api` ingestion**: `POST /api/logs` and `/api/logs/bulk` now also publish the raw
-  payload onto `siem.logs.raw` (see "transitional dual-write" note below).
+- **`apps/api` ingestion**: `POST /api/logs`, `/api/logs/bulk`, and `/api/test/generate` publish
+  the raw payload onto `siem.logs.raw` — this is now the *only* ingestion path (see "Legacy
+  routes cut over to the durable pipeline" below; the original in-memory dual-write this section
+  used to describe has been removed).
 
 **Live verification performed** (not just unit tests): rebuilt the full `lite` Docker stack,
 posted an event containing `password=...` and `token=...` through `POST /api/logs`, and
@@ -131,19 +133,39 @@ JSON, never the raw secret; confirmed the manifest.json checksum entries; confir
 `dead_letter_events` stayed empty for valid input; restarted every lite-profile container and
 confirmed both the Postgres row and the archive file survived.
 
-### Transitional dual-write (intentional, temporary)
+### Legacy routes cut over to the durable pipeline (post-Phase-8 fix)
 
-The original in-memory `Store`-backed ingestion/detection/Socket.IO path in `apps/api` is left
-completely unchanged so the existing demo dashboard keeps working with zero regression. The
-API additionally (best-effort, non-blocking) publishes the same raw payload onto
-`siem.logs.raw`, which the new durable pipeline processes independently. This means, right
-now, **two separate representations of the same event exist**: the old in-memory/NDJSON one
-(still driving today's dashboard and the 6 legacy detection rules) and the new durable
-Postgres/archive one (not yet read by anything). This is deliberate scaffolding, not an
-oversight — Phase 3 moves detection onto the durable pipeline, Phase 4/5 move the API's read
-paths and dashboard onto Postgres, and only then does the in-memory `Store` get deleted. Until
-that cutover, don't treat `GET /api/logs`/`/api/alerts` as reading from Postgres — they still
-read the in-memory store.
+Both the SentinelFlow status report and the project audit (reviewed after Phase 8) called out
+the same gap: `GET /api/logs`, the legacy `GET`/`PATCH /api/alerts`, and `GET`/`POST
+/api/incidents` still read an in-memory `Store` left over from the original demo, meaning that
+view reset on every API restart even though the durable Postgres pipeline underneath was fine.
+This has been fixed:
+
+- `apps/api/src/store.ts`, `normalize.ts`, and `ruleEngine.ts` (the in-memory store and its
+  parallel, non-durable detection pass) are deleted, not just unused.
+- `GET /api/logs`, `GET/PATCH /api/alerts`, and `GET/POST /api/incidents` now query/write the
+  real `events`/`alerts`/`incidents` Postgres tables (`apps/api/src/routes/legacy.ts`), scoped to
+  the single default tenant since these routes are unauthenticated by original design (matching
+  the demo's contract — no JWT to read a tenantId from).
+- `POST /api/logs`, `/api/logs/bulk`, and `/api/test/generate` (the Live Logs page's synthetic
+  attack buttons) now only publish to the durable pipeline — no more synchronous local
+  detection. A NATS publish failure now surfaces as a real error to the caller instead of being
+  logged and silently swallowed while the request still reported success.
+- The dashboard's live Socket.IO feed (`log:new`, `alert:new`) is now bridged from the real
+  pipeline: `apps/api` subscribes to the `siem.logs.normalized` and `siem.alerts.created` NATS
+  subjects with a `deliverPolicy: 'new'` durable consumer (a small, additive extension to
+  `packages/broker`'s `DurableConsumeOptions` — existing callers are unaffected since `'all'`,
+  the historical default, is unchanged) so a live-tail subscriber doesn't replay the stream's
+  entire history on every API restart.
+- **Bonus fix found while doing this**: alerts created by the real detection engine (the
+  worker) never reached the n8n webhook before this change — only alerts from the old in-memory
+  demo path did. The new live-alert-feed subscription forwards every real alert to n8n, which is
+  strictly more correct than before.
+- Live-verified against the running stack: triggered the brute-force synthetic attack via
+  `POST /api/test/generate`, confirmed over a real Socket.IO client that both `log:new` and
+  `alert:new` fired from the durable pipeline (not memory), confirmed the event/alert counts in
+  Postgres increased accordingly, and confirmed the same alert was readable back through the
+  legacy `GET /api/alerts`.
 
 ### Known gaps, explicitly deferred (not silently skipped)
 
@@ -284,8 +306,10 @@ survived.
   privilege role gets a 403 from `requirePermission` has not been run (the logic mirrors the
   already-unit-tested `packages/auth` RBAC table, but the live wiring itself is unverified).
 - The API's v1 `GET /api/alerts`/`GET /api/incidents` still read the old in-memory store, not
-  the new Postgres tables — that cutover, plus rebuilding the dashboard to call `/api/v2/*`
-  with real login, is Phase 5 (done, below).
+  the new Postgres tables at this point in the build — the dashboard itself was rebuilt to call
+  `/api/v2/*` with real login in Phase 5 (below); the legacy v1 routes' own cutover to Postgres
+  happened later, in the "Legacy routes cut over to the durable pipeline" fix noted earlier in
+  this document.
 
 ## Phase 5 — React dashboard rebuild: COMPLETE
 
@@ -310,10 +334,11 @@ real data — no hard-coded numbers anywhere (spec §21).
   "Create incident" button that creates a linked incident and navigates to it.
 - **Incident Details page**: status transitions, linked alerts, comments.
 - Data fetching via `@tanstack/react-query` (auto-refetch on an interval per page, proper
-  loading/error states via shared `StateViews` components); Live Logs still uses the original
-  Socket.IO `log:new` stream (now deduplicated to one shared connection instead of one per page)
-  since that is still the only live-push path until the durable pipeline gets its own
-  dashboard-facing stream.
+  loading/error states via shared `StateViews` components); Live Logs uses the same shared
+  Socket.IO `log:new` stream (deduplicated to one connection instead of one per page) — at this
+  point in the build still bridged from the original in-memory path, later re-pointed at the
+  durable pipeline (see "Legacy routes cut over to the durable pipeline" earlier in this
+  document).
 
 ### Live verification performed (Phase 5)
 
@@ -354,7 +379,9 @@ reported **zero** console errors.
 - Settings page (spec §21) was not built — there are no user-configurable settings yet to
   surface.
 - The Live Logs / Log Search pages still read the v1 in-memory Socket.IO stream, not the
-  durable pipeline — consistent with the transitional dual-path noted since Phase 2.
+  durable pipeline, at this point in the build — consistent with the transitional dual-path
+  noted since Phase 2. Fixed later; see "Legacy routes cut over to the durable pipeline" earlier
+  in this document.
 
 ## Phase 6 — Reporting, n8n automation, credential-compromise demo: COMPLETE
 

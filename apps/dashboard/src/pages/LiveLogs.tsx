@@ -6,11 +6,11 @@ import type { LogEvent, Severity } from '../types';
 const severities: Severity[] = ['critical', 'high', 'medium', 'low', 'info'];
 
 /**
- * Reads from the original ingestion path's live Socket.IO stream (`log:new`), which is still
- * real, live data — it is just not yet the durable Postgres pipeline (see
- * docs/IMPLEMENTATION_STATUS.md's "transitional dual-write" note). Log Search shares this page
- * with a text/severity filter rather than a separate route, since both operate on the same
- * live-loaded buffer.
+ * Reads the durable Postgres pipeline: the initial load is a real events-table query
+ * (GET /api/logs), and the live Socket.IO 'log:new' stream is bridged from the same
+ * siem.logs.normalized NATS subject the worker publishes to after parsing/redaction — not a
+ * separate in-memory path. Log Search shares this page with a text/severity filter rather than
+ * a separate route, since both operate on the same live-loaded buffer.
  */
 export function LiveLogsPage() {
   const [logs, setLogs] = useState<LogEvent[]>([]);

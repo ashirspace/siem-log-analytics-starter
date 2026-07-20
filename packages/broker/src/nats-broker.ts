@@ -98,7 +98,7 @@ export class NatsBroker implements BrokerProvider {
       await this.jsm.consumers.add(streamName, {
         durable_name: durableName,
         ack_policy: AckPolicy.Explicit,
-        deliver_policy: DeliverPolicy.All,
+        deliver_policy: options?.deliverPolicy === 'new' ? DeliverPolicy.New : DeliverPolicy.All,
         max_deliver: maxDeliver,
         filter_subject: subject
       });

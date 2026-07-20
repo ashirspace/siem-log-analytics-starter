@@ -8,6 +8,14 @@ export interface DurableConsumeOptions {
   maxDeliver?: number;
   /** Base delay for exponential backoff between redelivery attempts, in milliseconds. */
   backoffBaseMs?: number;
+  /**
+   * Only applies the first time this durable consumer is created — NATS fixes a consumer's
+   * starting position at creation time. 'all' (the default) replays every retained message on
+   * the stream, correct for a processing consumer that must not miss anything. 'new' starts
+   * from the moment of subscription, for a live-tail consumer (e.g. pushing to a dashboard over
+   * WebSocket) that must not replay a stream's entire history on every process restart.
+   */
+  deliverPolicy?: 'all' | 'new';
 }
 
 export type MessageHandler = (data: unknown, meta: { subject: string; deliveryCount: number }) => Promise<void>;

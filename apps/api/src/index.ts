@@ -1,21 +1,17 @@
 import 'dotenv/config';
 import http from 'node:http';
-import { randomUUID } from 'node:crypto';
 import { loadConfig } from '@siem/config';
 import { createLogger } from '@siem/logger';
 import { NatsBroker, subjects } from '@siem/broker';
-import { getDb } from '@siem/database';
+import { getDb, schema } from '@siem/database';
+import { eq } from 'drizzle-orm';
 import cors from 'cors';
 import express from 'express';
 import { Server } from 'socket.io';
 import { z } from 'zod';
 import { generateAttackSequence } from './generator.js';
 import { registerHealthRoutes } from './health.js';
-import { normalizeLog } from './normalize.js';
-import { buildReport } from './report.js';
-import { evaluateRules } from './ruleEngine.js';
-import { Store } from './store.js';
-import type { Alert, Incident, LogEvent } from './types.js';
+import { buildReportFromPostgres } from './report.js';
 import { registerAuthRoutes } from './auth/routes.js';
 import { registerAlertRoutes } from './routes/alerts.js';
 import { registerIncidentRoutes } from './routes/incidents.js';
@@ -24,7 +20,10 @@ import { registerRuleRoutes } from './routes/rules.js';
 import { registerSourceRoutes } from './routes/sources.js';
 import { registerAuditRoutes } from './routes/audit.js';
 import { registerReportRoutes } from './routes/reports.js';
+import { registerLegacyRoutes } from './routes/legacy.js';
 import { metricsMiddleware, registerMetricsRoute, websocketConnections } from './metrics.js';
+import { resolveDefaultTenantUuid } from './lib/tenant.js';
+import { alertRowToLegacyAlert, canonicalDocumentToLegacyLogEvent } from './lib/legacy-mappers.js';
 
 const config = loadConfig();
 const logger = createLogger({ service: 'siem-api' });
@@ -32,13 +31,11 @@ const logger = createLogger({ service: 'siem-api' });
 const port = Number(process.env.PORT ?? config.API_PORT);
 const frontendOrigin = process.env.FRONTEND_ORIGIN ?? 'http://localhost:5173';
 const ingestApiKey = process.env.INGEST_API_KEY ?? config.INGEST_API_KEY;
-const dataDir = process.env.DATA_DIR ?? './data';
 const n8nAlertWebhookUrl = process.env.N8N_ALERT_WEBHOOK_URL;
 
 const app = express();
 const server = http.createServer(app);
 const io = new Server(server, { cors: { origin: frontendOrigin } });
-const store = new Store(dataDir);
 
 const db = getDb();
 const broker = new NatsBroker({ url: config.NATS_URL, user: config.NATS_USER, password: config.NATS_PASSWORD, logger });
@@ -65,21 +62,16 @@ registerRuleRoutes(app, { db, accessSecret: config.JWT_ACCESS_SECRET });
 registerSourceRoutes(app, { db, accessSecret: config.JWT_ACCESS_SECRET });
 registerAuditRoutes(app, { db, accessSecret: config.JWT_ACCESS_SECRET });
 registerReportRoutes(app, { db, accessSecret: config.JWT_ACCESS_SECRET, reportsPath: config.REPORTS_PATH });
+registerLegacyRoutes(app, { db, io });
 
 app.get('/api/health', (_req, res) => {
-  res.json({
-    status: 'ok',
-    service: 'siem-demo-backend',
-    eventsInMemory: store.events.length,
-    alertsInMemory: store.alerts.length,
-    now: new Date().toISOString()
-  });
+  res.json({ status: 'ok', service: 'siem-api', now: new Date().toISOString() });
 });
 
 app.post('/api/logs', verifyIngestKey, async (req, res, next) => {
   try {
-    const result = await ingestOne(req.body);
-    res.status(202).json(result);
+    await publishToDurablePipeline(req.body);
+    res.status(202).json({ accepted: true });
   } catch (error) {
     next(error);
   }
@@ -88,92 +80,40 @@ app.post('/api/logs', verifyIngestKey, async (req, res, next) => {
 app.post('/api/logs/bulk', verifyIngestKey, async (req, res, next) => {
   try {
     const payloads = Array.isArray(req.body) ? req.body : [req.body];
-    const results = [];
-    for (const payload of payloads.slice(0, 1000)) results.push(await ingestOne(payload));
-    res.status(202).json({ accepted: results.length, results });
+    const bounded = payloads.slice(0, 1000);
+    for (const payload of bounded) await publishToDurablePipeline(payload);
+    res.status(202).json({ accepted: bounded.length });
   } catch (error) {
     next(error);
   }
-});
-
-app.get('/api/logs', (req, res) => {
-  const limit = Math.min(Number(req.query.limit ?? 200), 1000);
-  const severity = String(req.query.severity ?? 'all');
-  const search = String(req.query.search ?? '').toLowerCase();
-  let events = [...store.events].reverse();
-  if (severity !== 'all') events = events.filter((event) => event.severity === severity);
-  if (search) {
-    events = events.filter((event) =>
-      [event.message, event.source, event.service, event.host, event.sourceIp, event.user]
-        .filter(Boolean)
-        .some((value) => String(value).toLowerCase().includes(search))
-    );
-  }
-  res.json(events.slice(0, limit));
-});
-
-app.get('/api/alerts', (req, res) => {
-  const limit = Math.min(Number(req.query.limit ?? 100), 500);
-  const status = String(req.query.status ?? 'all');
-  let alerts = [...store.alerts].reverse();
-  if (status !== 'all') alerts = alerts.filter((alert) => alert.status === status);
-  res.json(alerts.slice(0, limit));
-});
-
-app.patch('/api/alerts/:id', (req, res) => {
-  const schema = z.object({ status: z.enum(['open', 'acknowledged', 'closed']) });
-  const patch = schema.parse(req.body);
-  const alert = store.updateAlert(req.params.id, patch);
-  if (!alert) return res.status(404).json({ error: 'Alert not found' });
-  io.emit('alert:updated', alert);
-  res.json(alert);
-});
-
-app.post('/api/incidents', (req, res) => {
-  const schema = z.object({
-    alertId: z.string(),
-    title: z.string().min(3),
-    priority: z.enum(['info', 'low', 'medium', 'high', 'critical']),
-    owner: z.string().optional(),
-    notes: z.string().optional()
-  });
-  const input = schema.parse(req.body);
-  const incident: Incident = {
-    id: randomUUID(),
-    createdAt: new Date().toISOString(),
-    alertId: input.alertId,
-    title: input.title,
-    priority: input.priority,
-    status: 'new',
-    owner: input.owner,
-    notes: input.notes
-  };
-  store.addIncident(incident);
-  io.emit('incident:new', incident);
-  res.status(201).json(incident);
-});
-
-app.get('/api/incidents', (_req, res) => {
-  res.json([...store.incidents].reverse().slice(0, 200));
-});
-
-app.get('/api/reports/summary', (req, res) => {
-  const hours = Math.min(Math.max(Number(req.query.hours ?? 24), 1), 24 * 30);
-  res.json(buildReport(store.events, store.alerts, hours));
-});
-
-app.post('/api/reports/generate', (req, res) => {
-  const hours = Math.min(Math.max(Number(req.body?.hours ?? 24), 1), 24 * 30);
-  res.json(buildReport(store.events, store.alerts, hours));
 });
 
 app.post('/api/test/generate', async (req, res, next) => {
   try {
     const type = String(req.body?.type ?? 'normal');
     const payloads = generateAttackSequence(type);
-    const results = [];
-    for (const payload of payloads) results.push(await ingestOne(payload));
-    res.status(201).json({ generated: results.length, type, results });
+    for (const payload of payloads) await publishToDurablePipeline(payload);
+    res.status(201).json({ generated: payloads.length, type });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.get('/api/reports/summary', async (req, res, next) => {
+  try {
+    const hours = Math.min(Math.max(Number(req.query.hours ?? 24), 1), 24 * 30);
+    const tenantId = await resolveDefaultTenantUuid(db);
+    res.json(await buildReportFromPostgres(db, tenantId, hours));
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.post('/api/reports/generate', async (req, res, next) => {
+  try {
+    const hours = Math.min(Math.max(Number(req.body?.hours ?? 24), 1), 24 * 30);
+    const tenantId = await resolveDefaultTenantUuid(db);
+    res.json(await buildReportFromPostgres(db, tenantId, hours));
   } catch (error) {
     next(error);
   }
@@ -181,66 +121,40 @@ app.post('/api/test/generate', async (req, res, next) => {
 
 io.on('connection', (socket) => {
   websocketConnections.inc();
-  socket.emit('system:ready', {
-    connectedAt: new Date().toISOString(),
-    eventCount: store.events.length,
-    alertCount: store.alerts.length
-  });
+  socket.emit('system:ready', { connectedAt: new Date().toISOString() });
   socket.on('disconnect', () => websocketConnections.dec());
 });
 
-async function ingestOne(input: unknown): Promise<{ event: LogEvent; alerts: Alert[] }> {
-  const event = normalizeLog(input);
-  store.addEvent(event);
-  io.emit('log:new', event);
-
-  const alerts = evaluateRules(event, { allEvents: store.events, existingAlerts: store.alerts });
-  for (const alert of alerts) {
-    store.addAlert(alert);
-    io.emit('alert:new', alert);
-    void forwardAlertToN8n(alert, event);
-  }
-
-  void publishRawToDurablePipeline(input);
-
-  return { event, alerts };
-}
-
 /**
- * Transitional dual-write (Phase 2): the in-memory path above is untouched so today's demo
- * keeps working exactly as before, while this also feeds the same raw payload into the real
- * durable pipeline (NATS -> worker -> parse/normalize/redact/archive/Postgres, see
- * apps/worker/src/pipeline/consumer.ts). A NATS hiccup must not fail the request that already
- * succeeded against the in-memory store, so failures here are logged, not thrown.
- * This dual-write goes away once detection also moves onto the durable pipeline (Phase 3) and
- * the in-memory Store is retired.
+ * The only ingestion path now — parse/normalize/redact/archive/store/detect all happen once,
+ * in the worker's durable pipeline. This used to be a "dual write" alongside a synchronous
+ * in-memory store + a second, separate rule-evaluation pass here in the API process; that
+ * duplication is gone (see docs/IMPLEMENTATION_STATUS.md). A publish failure now surfaces as a
+ * real error to the caller instead of being silently logged while the request still reports
+ * success.
  */
-async function publishRawToDurablePipeline(input: unknown): Promise<void> {
-  try {
-    const source = typeof input === 'object' && input !== null ? (input as Record<string, unknown>).source : undefined;
-    await broker.publish(subjectNames.logsRaw, {
-      source: typeof source === 'string' ? source : 'demo-ingest-api',
-      sourceType: 'application',
-      integration: 'demo-api',
-      payload: input
-    });
-  } catch (error) {
-    logger.warn({ err: error }, 'Failed to publish raw event to the durable pipeline (in-memory ingestion still succeeded)');
-  }
+async function publishToDurablePipeline(input: unknown): Promise<void> {
+  const source = typeof input === 'object' && input !== null ? (input as Record<string, unknown>).source : undefined;
+  await broker.publish(subjectNames.logsRaw, {
+    source: typeof source === 'string' ? source : 'demo-ingest-api',
+    sourceType: 'application',
+    integration: 'demo-api',
+    payload: input
+  });
 }
 
-async function forwardAlertToN8n(alert: Alert, event: LogEvent): Promise<void> {
+async function forwardAlertToN8n(alertRow: unknown): Promise<void> {
   if (!n8nAlertWebhookUrl) return;
   try {
     const response = await fetch(n8nAlertWebhookUrl, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ alert, event, source: 'siem-demo-backend' }),
+      body: JSON.stringify({ alert: alertRow, source: 'siem-api-live-feed' }),
       signal: AbortSignal.timeout(5000)
     });
-    if (!response.ok) console.warn(`n8n webhook returned ${response.status}`);
+    if (!response.ok) logger.warn({ status: response.status }, 'n8n webhook returned a non-2xx status');
   } catch (error) {
-    console.warn('Unable to forward alert to n8n:', error);
+    logger.warn({ err: error }, 'Unable to forward alert to n8n');
   }
 }
 
@@ -255,6 +169,41 @@ app.use((error: unknown, _req: express.Request, res: express.Response, _next: ex
   if (error instanceof z.ZodError) return res.status(400).json({ error: 'Invalid request', issues: error.issues });
   res.status(500).json({ error: error instanceof Error ? error.message : 'Internal server error' });
 });
+
+/**
+ * Bridges the durable pipeline to the dashboard's live Socket.IO stream (Live Logs, and the
+ * legacy 'alert:new' event) without replaying the stream's entire history on every API restart
+ * — deliverPolicy: 'new' starts each of these durable consumers from the moment of creation, not
+ * from the beginning of the stream (see packages/broker's DurableConsumeOptions). This also
+ * forwards every real alert to n8n, which previously only happened for alerts created through
+ * the now-removed in-memory demo path — real pipeline alerts never reached the n8n webhook
+ * before this fix.
+ */
+async function subscribeLiveFeeds(): Promise<void> {
+  await broker.subscribeDurable(
+    `${config.NATS_STREAM_PREFIX}_logs`,
+    'api-live-log-feed',
+    subjectNames.logsNormalized,
+    async (data) => {
+      io.emit('log:new', canonicalDocumentToLegacyLogEvent(data as Record<string, any>));
+    },
+    { deliverPolicy: 'new' }
+  );
+
+  await broker.subscribeDurable(
+    `${config.NATS_STREAM_PREFIX}_events`,
+    'api-live-alert-feed',
+    subjectNames.alertsCreated,
+    async (data) => {
+      const alertRow = data as typeof schema.alerts.$inferSelect;
+      const [ruleRow] = await db.select({ ruleKey: schema.rules.ruleKey }).from(schema.rules).where(eq(schema.rules.id, alertRow.ruleId));
+      const legacyAlert = alertRowToLegacyAlert(alertRow, ruleRow?.ruleKey ?? 'unknown');
+      io.emit('alert:new', legacyAlert);
+      void forwardAlertToN8n(alertRow);
+    },
+    { deliverPolicy: 'new' }
+  );
+}
 
 async function connectBrokerWithRetry(maxAttempts = 10, delayMs = 2000): Promise<void> {
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -287,6 +236,7 @@ async function connectBrokerWithRetry(maxAttempts = 10, delayMs = 2000): Promise
 
 async function main(): Promise<void> {
   await connectBrokerWithRetry();
+  await subscribeLiveFeeds();
 
   server.listen(port, () => {
     logger.info({ port, frontendOrigin }, 'SIEM API listening');
