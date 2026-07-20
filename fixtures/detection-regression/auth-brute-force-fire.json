@@ -1,0 +1,12 @@
+{
+  "name": "6 failed logins from one IP within 5 minutes fires AUTH-BRUTE-FORCE-001",
+  "events": [
+    { "source": "auth-service", "eventType": "authentication", "outcome": "failure", "user": "{{user}}", "sourceIp": "{{ip}}", "host": "{{host}}", "message": "Failed password for {{user}} from {{ip}}" },
+    { "source": "auth-service", "eventType": "authentication", "outcome": "failure", "user": "{{user}}", "sourceIp": "{{ip}}", "host": "{{host}}", "message": "Failed password for {{user}} from {{ip}}" },
+    { "source": "auth-service", "eventType": "authentication", "outcome": "failure", "user": "{{user}}", "sourceIp": "{{ip}}", "host": "{{host}}", "message": "Failed password for {{user}} from {{ip}}" },
+    { "source": "auth-service", "eventType": "authentication", "outcome": "failure", "user": "{{user}}", "sourceIp": "{{ip}}", "host": "{{host}}", "message": "Failed password for {{user}} from {{ip}}" },
+    { "source": "auth-service", "eventType": "authentication", "outcome": "failure", "user": "{{user}}", "sourceIp": "{{ip}}", "host": "{{host}}", "message": "Failed password for {{user}} from {{ip}}" },
+    { "source": "auth-service", "eventType": "authentication", "outcome": "failure", "user": "{{user}}", "sourceIp": "{{ip}}", "host": "{{host}}", "message": "Failed password for {{user}} from {{ip}}" }
+  ],
+  "expect": { "ruleKey": "AUTH-BRUTE-FORCE-001", "shouldFire": true }
+}

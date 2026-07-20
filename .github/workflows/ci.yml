@@ -28,3 +28,87 @@ jobs:
 
       - name: Run unit tests
         run: npm run test --workspaces --if-present
+
+  detection-regression:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: siem
+          POSTGRES_PASSWORD: siem
+          POSTGRES_DB: siem
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U siem"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://siem:siem@localhost:5432/siem
+      NATS_URL: nats://localhost:4222
+      JWT_ACCESS_SECRET: ci-only-access-secret-not-for-real-use-0000
+      JWT_REFRESH_SECRET: ci-only-refresh-secret-not-for-real-use-0000
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build shared packages
+        run: npm run build:packages
+
+      - name: Build apps
+        run: npm run build:apps
+
+      - name: Start NATS with JetStream enabled
+        # A GitHub Actions `services:` container can't override its image's default CMD, and
+        # nats:2.10-alpine's default command doesn't pass -js — JetStream would be off and
+        # every publish/subscribe call would fail with a 503. Starting it directly like this
+        # (verified locally against the exact same image/flags) sidesteps that limitation.
+        run: docker run -d --name ci-nats -p 4222:4222 -p 8222:8222 nats:2.10-alpine -js -sd /data -m 8222
+
+      - name: Wait for NATS to accept connections
+        run: |
+          for i in $(seq 1 15); do
+            if curl -sf http://localhost:8222/healthz >/dev/null; then exit 0; fi
+            sleep 1
+          done
+          echo "NATS never became healthy"; docker logs ci-nats; exit 1
+
+      - name: Run database migrations
+        run: npm run db:migrate
+
+      - name: Seed default tenant/admin/sources
+        run: npm run db:seed
+
+      - name: Start API in the background
+        run: nohup node apps/api/dist/index.js > api.log 2>&1 &
+
+      - name: Start worker in the background
+        run: nohup node apps/worker/dist/index.js > worker.log 2>&1 &
+
+      - name: Wait for the API to report ready
+        run: |
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:4000/api/system/readiness | grep -q '"ready":true'; then exit 0; fi
+            sleep 2
+          done
+          echo "API never became ready within 60s"; exit 1
+
+      - name: Run the detection regression suite (fixtures/detection-regression)
+        run: npx tsx scripts/replay-regression.ts
+        env:
+          API_BASE_URL: http://localhost:4000
+
+      - name: Show api/worker logs on failure
+        if: failure()
+        run: |
+          echo "--- api.log ---"; cat api.log || true
+          echo "--- worker.log ---"; cat worker.log || true

@@ -1,0 +1,19 @@
+{
+  "name": "A normal product lookup does NOT fire WEB-SQLI-001",
+  "events": [
+    {
+      "source": "nginx",
+      "service": "nginx",
+      "host": "{{host}}",
+      "sourceType": "web",
+      "severity": "info",
+      "eventType": "web",
+      "outcome": "success",
+      "sourceIp": "{{ip}}",
+      "statusCode": 200,
+      "url": "/products?id=42",
+      "message": "Normal product lookup"
+    }
+  ],
+  "expect": { "ruleKey": "WEB-SQLI-001", "shouldFire": false }
+}

@@ -1,0 +1,19 @@
+{
+  "name": "SQL injection request fires WEB-SQLI-001",
+  "events": [
+    {
+      "source": "nginx",
+      "service": "nginx",
+      "host": "{{host}}",
+      "sourceType": "web",
+      "severity": "error",
+      "eventType": "web",
+      "outcome": "failure",
+      "sourceIp": "{{ip}}",
+      "statusCode": 403,
+      "url": "/products?id=1 UNION SELECT username,password FROM users--",
+      "message": "Blocked suspicious SQL injection request"
+    }
+  ],
+  "expect": { "ruleKey": "WEB-SQLI-001", "shouldFire": true }
+}

@@ -1,0 +1,15 @@
+{
+  "name": "Encoded PowerShell command fires PROC-ENCODED-POWERSHELL-001",
+  "events": [
+    {
+      "source": "windows-security",
+      "eventType": "process",
+      "outcome": "success",
+      "user": "{{user}}",
+      "host": "{{host}}",
+      "processName": "powershell.exe",
+      "message": "powershell.exe -EncodedCommand JABhAGIAYwA= -NoProfile"
+    }
+  ],
+  "expect": { "ruleKey": "PROC-ENCODED-POWERSHELL-001", "shouldFire": true }
+}

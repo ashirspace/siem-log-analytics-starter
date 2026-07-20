@@ -540,6 +540,39 @@ Checklist actually executed against the fresh, empty stack (not assumed):
   ports during the isolated test) was restarted afterward and confirmed healthy with all of its
   pre-existing data intact (35 events, 22 alerts preserved across the stop/start cycle).
 
+## Detection replay/regression suite (post-Phase-8, after the SentinelFlow audit review)
+
+The audit's detection roadmap called this out explicitly: "a way to run recorded events back
+through the pipeline and diff against expected alerts is planned, not built." Built now.
+
+- **`scripts/replay-regression.ts`** posts each fixture's events to the real `POST /api/logs`
+  ingest endpoint — the same durable parse → normalize → redact → store → enrich → detect path
+  every real log source uses, not a shortcut through an isolated rule function — then polls
+  Postgres for the expected alert. Fixtures live in `fixtures/detection-regression/*.json`
+  (8 fixtures today, covering pattern rules, a threshold rule, and the threat-intel enrichment
+  rule, both firing and deliberately-not-firing cases); adding one is dropping in a new JSON
+  file, no code change. `{{ip}}`/`{{host}}`/`{{user}}` placeholders get substituted with fresh
+  random values per run so a rule's own suppression window never makes a rerun look like a
+  false miss.
+- **Wired into CI** (`.github/workflows/ci.yml`, new `detection-regression` job): builds
+  everything, runs migrations/seed against a real Postgres service container, starts NATS
+  *manually* via `docker run ... -js` (not a `services:` block — GitHub Actions can't override a
+  service container's default command, and `nats:2.10-alpine`'s default command doesn't enable
+  JetStream, which would make every publish silently 503), starts the built `api`/`worker`
+  processes directly, waits for `/api/system/readiness`, then runs the suite.
+- **Proven to actually catch a regression, not just pass trivially**: ran the full suite clean
+  (8/8), then used the rule-editing/approval feature built earlier in this pass to disable
+  `WEB-SQLI-001` live, waited for the worker's refresh window, reran the suite, and watched
+  exactly the `WEB-SQLI-001` fixture fail while every other fixture stayed green — then
+  re-enabled the rule and confirmed it went back to green. Also fully simulated the CI job
+  locally (fresh Postgres + NATS containers, no Docker Compose) end to end before pushing.
+- **A real, documented limitation, not a bug**: `known-malicious-ip-fire.json` must use one of
+  the 3 fixed sample IPs in `data/threat-intel/malicious-ips.json` to mean anything — it can't
+  use a random per-run IP like the other fixtures do — so that rule's own 5-minute suppression
+  window means running the suite twice in quick succession can show a false failure for that
+  one fixture specifically. Observed and confirmed during this same verification pass; this is
+  the rule correctly suppressing a genuine dedupe, not the tool malfunctioning.
+
 ## Settings page (post-Phase-8, after the SentinelFlow audit review)
 
 The audit noted a settings page didn't exist because "there's nothing user-configurable to

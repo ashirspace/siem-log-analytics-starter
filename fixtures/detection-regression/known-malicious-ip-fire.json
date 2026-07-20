@@ -1,0 +1,14 @@
+{
+  "name": "Outbound connection to a locally flagged IP fires THREAT-KNOWN-MALICIOUS-IP-001",
+  "events": [
+    {
+      "source": "firewall",
+      "eventType": "network",
+      "outcome": "success",
+      "host": "{{host}}",
+      "destinationIp": "203.0.113.100",
+      "message": "Outbound connection to 203.0.113.100"
+    }
+  ],
+  "expect": { "ruleKey": "THREAT-KNOWN-MALICIOUS-IP-001", "shouldFire": true }
+}

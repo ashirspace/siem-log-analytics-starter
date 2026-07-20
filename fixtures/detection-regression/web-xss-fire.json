@@ -1,0 +1,19 @@
+{
+  "name": "A <script> payload in a request fires WEB-XSS-001",
+  "events": [
+    {
+      "source": "nginx",
+      "service": "nginx",
+      "host": "{{host}}",
+      "sourceType": "web",
+      "severity": "error",
+      "eventType": "web",
+      "outcome": "failure",
+      "sourceIp": "{{ip}}",
+      "statusCode": 403,
+      "url": "/comment?body=<script>alert(1)</script>",
+      "message": "Blocked suspicious XSS request"
+    }
+  ],
+  "expect": { "ruleKey": "WEB-XSS-001", "shouldFire": true }
+}
