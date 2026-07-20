@@ -9,6 +9,7 @@ import { requireAuth, requirePermission } from '../auth/middleware.js';
 import { buildSocSummaryReport } from '../lib/reports/soc-summary.js';
 import { buildIncidentReport } from '../lib/reports/incident-report.js';
 import { renderIncidentReportHtml, renderSocSummaryCsv, renderSocSummaryHtml } from '../lib/reports/render.js';
+import { renderIncidentReportPdf, renderSocSummaryPdf } from '../lib/reports/render-pdf.js';
 
 export interface ReportRoutesConfig {
   db: Database;
@@ -18,11 +19,12 @@ export interface ReportRoutesConfig {
 
 const generateSchema = z.object({
   hours: z.coerce.number().int().min(1).max(24 * 30).default(24),
-  format: z.enum(['html', 'csv', 'json']).default('html')
+  format: z.enum(['html', 'csv', 'json', 'pdf']).default('html')
 });
+const incidentReportSchema = z.object({ format: z.enum(['html', 'pdf']).default('html') });
 
-const EXTENSION_BY_FORMAT = { html: 'html', csv: 'csv', json: 'json' } as const;
-const CONTENT_TYPE_BY_FORMAT = { html: 'text/html', csv: 'text/csv', json: 'application/json' } as const;
+const EXTENSION_BY_FORMAT = { html: 'html', csv: 'csv', json: 'json', pdf: 'pdf' } as const;
+const CONTENT_TYPE_BY_FORMAT = { html: 'text/html', csv: 'text/csv', json: 'application/json', pdf: 'application/pdf' } as const;
 
 /** Real, Postgres-backed reporting endpoints (spec §23). Reports are rendered to disk under
  * REPORTS_PATH and a `reports` row persists the metadata so they can be listed and
@@ -46,8 +48,14 @@ export function registerReportRoutes(app: express.Express, config: ReportRoutesC
       const { hours, format } = generateSchema.parse(req.body ?? {});
       const report = await buildSocSummaryReport(config.db, req.user!.tenantId, hours);
 
-      const content =
-        format === 'html' ? renderSocSummaryHtml(report) : format === 'csv' ? renderSocSummaryCsv(report) : JSON.stringify(report, null, 2);
+      const content: string | Buffer =
+        format === 'html'
+          ? renderSocSummaryHtml(report)
+          : format === 'csv'
+            ? renderSocSummaryCsv(report)
+            : format === 'pdf'
+              ? await renderSocSummaryPdf(report)
+              : JSON.stringify(report, null, 2);
 
       const fileName = `soc-summary-${Date.now()}-${randomUUID().slice(0, 8)}.${EXTENSION_BY_FORMAT[format]}`;
       const filePath = path.join(config.reportsPath, fileName);
@@ -100,20 +108,21 @@ export function registerReportRoutes(app: express.Express, config: ReportRoutesC
 
   app.post('/api/v2/incidents/:id/report', auth, requirePermission('incidents:read'), async (req, res, next) => {
     try {
+      const { format } = incidentReportSchema.parse(req.body ?? {});
       const report = await buildIncidentReport(config.db, String(req.params.id));
       if (!report) return res.status(404).json({ error: 'Incident not found' });
 
-      const html = renderIncidentReportHtml(report);
-      const fileName = `incident-${req.params.id}-${Date.now()}.html`;
+      const content: string | Buffer = format === 'pdf' ? await renderIncidentReportPdf(report) : renderIncidentReportHtml(report);
+      const fileName = `incident-${req.params.id}-${Date.now()}.${EXTENSION_BY_FORMAT[format]}`;
       const filePath = path.join(config.reportsPath, fileName);
-      fs.writeFileSync(filePath, html);
+      fs.writeFileSync(filePath, content);
 
       const [reportRow] = await config.db
         .insert(schema.reports)
         .values({
           tenantId: report.incident.tenantId,
           reportType: 'incident',
-          format: 'html',
+          format,
           windowHours: 0,
           filePath,
           generatedBy: req.user!.sub

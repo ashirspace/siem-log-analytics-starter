@@ -1,15 +1,19 @@
 import { useState } from 'react';
 import { api } from '../api';
+import { API_URL, apiV2, getAccessToken } from '../lib/apiClient';
 import type { ReportSummary } from '../types';
 
 /**
- * Generates a report from the current in-memory event/alert store (spec §23). Real,
- * Postgres-backed scheduled reporting with CSV/JSON/PDF export is Phase 6.
+ * The executive-summary view here still generates from the legacy (now Postgres-backed, see
+ * docs/IMPLEMENTATION_STATUS.md) v1 report endpoint for its on-page numbers. PDF export goes
+ * through the real, persisted /api/v2/reports/* endpoints instead, since that's the path that
+ * actually renders and stores a PDF file server-side (apps/api/src/lib/reports/render-pdf.ts).
  */
 export function ReportsPage() {
   const [report, setReport] = useState<ReportSummary | null>(null);
   const [hours, setHours] = useState(24);
   const [busy, setBusy] = useState(false);
+  const [pdfBusy, setPdfBusy] = useState(false);
   const [error, setError] = useState('');
 
   async function generate() {
@@ -34,6 +38,32 @@ export function ReportsPage() {
     anchor.download = `siem-security-report-${new Date().toISOString().slice(0, 10)}.html`;
     anchor.click();
     URL.revokeObjectURL(url);
+  }
+
+  async function downloadPdf() {
+    setPdfBusy(true);
+    setError('');
+    try {
+      const reportRow = await apiV2<{ id: string }>('/api/v2/reports/generate', {
+        method: 'POST',
+        body: JSON.stringify({ hours, format: 'pdf' })
+      });
+      const response = await fetch(`${API_URL}/api/v2/reports/${reportRow.id}/download`, {
+        headers: { authorization: `Bearer ${getAccessToken() ?? ''}` }
+      });
+      if (!response.ok) throw new Error(`PDF download failed: ${response.status}`);
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = `soc-summary-${new Date().toISOString().slice(0, 10)}.pdf`;
+      anchor.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to generate PDF report');
+    } finally {
+      setPdfBusy(false);
+    }
   }
 
   return (
@@ -66,9 +96,14 @@ export function ReportsPage() {
               <p className="eyebrow">Last {report.windowHours} hours</p>
               <h2>Executive summary</h2>
             </div>
-            <button className="secondary" onClick={download}>
-              Download HTML
-            </button>
+            <div className="top-actions">
+              <button className="secondary" onClick={download}>
+                Download HTML
+              </button>
+              <button className="secondary" onClick={downloadPdf} disabled={pdfBusy}>
+                {pdfBusy ? 'Building PDF…' : 'Download PDF'}
+              </button>
+            </div>
           </div>
           <div style={{ padding: 18 }}>
             <p className="summary">{report.executiveSummary}</p>

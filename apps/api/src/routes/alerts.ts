@@ -4,7 +4,7 @@ import { schema, type Database } from '@siem/database';
 import type { BrokerProvider } from '@siem/broker';
 import { subjects } from '@siem/broker';
 import type { Server as SocketServer } from 'socket.io';
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, inArray } from 'drizzle-orm';
 import { requireAuth, requirePermission } from '../auth/middleware.js';
 import { recordAudit } from '../lib/audit.js';
 import { suggestTuning } from '../lib/tuning.js';
@@ -21,6 +21,11 @@ const ALERT_STATUSES = ['open', 'acknowledged', 'investigating', 'contained', 'r
 const FEEDBACK_TYPES = ['true_positive', 'false_positive', 'expected_activity', 'duplicate', 'needs_more_data'] as const;
 
 const statusSchema = z.object({ status: z.enum(ALERT_STATUSES), reason: z.string().optional() });
+const bulkStatusSchema = z.object({
+  ids: z.array(z.string().uuid()).min(1).max(200),
+  status: z.enum(ALERT_STATUSES),
+  reason: z.string().optional()
+});
 const assignSchema = z.object({ assigneeId: z.string().uuid().nullable() });
 const commentSchema = z.object({ body: z.string().min(1).max(4000) });
 const feedbackSchema = z.object({ feedbackType: z.enum(FEEDBACK_TYPES), reason: z.string().max(2000).optional() });
@@ -74,6 +79,56 @@ export function registerAlertRoutes(app: express.Express, config: AlertRoutesCon
       ]);
 
       res.json({ ...alert, events, comments, statusHistory, feedback: feedbackRows });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // Registered as a distinct path (not /api/v2/alerts/:id/status) so there's no ambiguity with
+  // the single-alert route below — an :id-based path here would risk "bulk" itself being
+  // captured as an alert id if route registration order ever changed.
+  app.patch('/api/v2/alerts/bulk-status', auth, requirePermission('alerts:write'), async (req, res, next) => {
+    try {
+      const { ids, status, reason } = bulkStatusSchema.parse(req.body);
+
+      const before = await config.db
+        .select()
+        .from(schema.alerts)
+        .where(and(eq(schema.alerts.tenantId, req.user!.tenantId), inArray(schema.alerts.id, ids)));
+      if (before.length === 0) return res.json({ updated: 0, alerts: [] });
+
+      const updatedRows = await config.db
+        .update(schema.alerts)
+        .set({ status, updatedAt: new Date() })
+        .where(and(eq(schema.alerts.tenantId, req.user!.tenantId), inArray(schema.alerts.id, ids)))
+        .returning();
+
+      await Promise.all(
+        before.map((alert) =>
+          config.db.insert(schema.alertStatusHistory).values({
+            alertId: alert.id,
+            fromStatus: alert.status,
+            toStatus: status,
+            changedBy: req.user!.sub,
+            reason
+          })
+        )
+      );
+
+      await recordAudit(config.db, {
+        tenantId: req.user!.tenantId,
+        actorId: req.user!.sub,
+        action: 'alert.bulk_status_changed',
+        targetType: 'alert',
+        metadata: { alertIds: updatedRows.map((row) => row.id), to: status, reason, count: updatedRows.length }
+      });
+
+      for (const updated of updatedRows) {
+        config.io.emit('alert:updated', updated);
+        await config.broker.publish(subjectNames.alertsUpdated, updated);
+      }
+
+      res.json({ updated: updatedRows.length, alerts: updatedRows });
     } catch (error) {
       next(error);
     }

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router-dom';
-import { apiV2 } from '../lib/apiClient';
+import { API_URL, apiV2, getAccessToken } from '../lib/apiClient';
 import type { IncidentDetailV2, IncidentStatus } from '../types-v2';
 import { ErrorState, LoadingState } from '../components/StateViews';
 
@@ -11,6 +11,8 @@ export function IncidentDetailPage() {
   const { id } = useParams<{ id: string }>();
   const queryClient = useQueryClient();
   const [comment, setComment] = useState('');
+  const [reportBusy, setReportBusy] = useState<'html' | 'pdf' | null>(null);
+  const [reportError, setReportError] = useState('');
 
   const { data: incident, error, isLoading } = useQuery({
     queryKey: ['incident', id],
@@ -33,6 +35,32 @@ export function IncidentDetailPage() {
       invalidate();
     }
   });
+
+  async function downloadReport(format: 'html' | 'pdf') {
+    setReportBusy(format);
+    setReportError('');
+    try {
+      const reportRow = await apiV2<{ id: string }>(`/api/v2/incidents/${id}/report`, {
+        method: 'POST',
+        body: JSON.stringify({ format })
+      });
+      const response = await fetch(`${API_URL}/api/v2/reports/${reportRow.id}/download`, {
+        headers: { authorization: `Bearer ${getAccessToken() ?? ''}` }
+      });
+      if (!response.ok) throw new Error(`Report download failed: ${response.status}`);
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = `incident-${id}-${Date.now()}.${format}`;
+      anchor.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setReportError(err instanceof Error ? err.message : 'Unable to generate report');
+    } finally {
+      setReportBusy(null);
+    }
+  }
 
   if (isLoading) return <LoadingState label="Loading incident…" />;
   if (error) return <ErrorState error={error} />;
@@ -57,8 +85,16 @@ export function IncidentDetailPage() {
               </option>
             ))}
           </select>
+          <button className="secondary" onClick={() => downloadReport('html')} disabled={reportBusy !== null}>
+            {reportBusy === 'html' ? 'Building…' : 'Report (HTML)'}
+          </button>
+          <button className="secondary" onClick={() => downloadReport('pdf')} disabled={reportBusy !== null}>
+            {reportBusy === 'pdf' ? 'Building…' : 'Report (PDF)'}
+          </button>
         </div>
       </div>
+
+      {reportError && <div className="error-banner">{reportError}</div>}
 
       <div className="metric-grid">
         <div className="metric">

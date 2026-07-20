@@ -540,6 +540,27 @@ Checklist actually executed against the fresh, empty stack (not assumed):
   ports during the isolated test) was restarted afterward and confirmed healthy with all of its
   pre-existing data intact (35 events, 22 alerts preserved across the stop/start cycle).
 
+## Product/UX polish pass (post-Phase-8, after the SentinelFlow audit review)
+
+Two items from the audit's "roadmap" product list:
+
+- **Bulk alert actions**: `PATCH /api/v2/alerts/bulk-status` (deliberately a distinct path, not
+  `/api/v2/alerts/:id/status` with `id=bulk`, to avoid any route-ordering ambiguity) accepts up
+  to 200 alert IDs at once, scoped to the caller's tenant, and writes a per-alert status-history
+  row plus one audit-log entry for the whole batch. The Alerts page now has a per-row checkbox, a
+  "select all visible" checkbox, and a toolbar (Acknowledge/Resolve/Close/Clear) that appears
+  once something is selected. Live-verified: selected 3 open alerts via the API and confirmed
+  all 3 flipped to `acknowledged` in one call.
+- **PDF report export**: reports were HTML/CSV/JSON only. Added `pdfkit` (a pure-JS PDF
+  generator — no headless browser, no native binary) and
+  `apps/api/src/lib/reports/render-pdf.ts`, wired into `POST /api/v2/reports/generate` and
+  `POST /api/v2/incidents/:id/report` as a `format: 'pdf'` option alongside the existing formats.
+  The Reports page and the Incident Detail page both got a "Download PDF" button. Live-verified
+  two ways: `file` confirmed a genuine PDF 1.3 document came back (not a mislabeled error page),
+  and manually inflating the PDF's compressed content stream confirmed the actual report text
+  ("SOC Summary Report", the real generated-at timestamp, the real executive summary sentence)
+  is embedded, not a blank template.
+
 ## Production-hardening pass (post-Phase-8, after the SentinelFlow audit review)
 
 Working through the audit's "necessary before production" checklist, the items that don't
