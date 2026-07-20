@@ -34,42 +34,50 @@ export function LoginPage() {
   }
 
   return (
-    <div style={{ display: 'grid', placeItems: 'center', minHeight: '100vh' }}>
-      <form onSubmit={handleSubmit} className="panel" style={{ width: 360, padding: 28 }}>
-        <div className="brand" style={{ paddingBottom: 20 }}>
-          <div className="brand-mark">S</div>
+    <main className="login-page">
+      <form onSubmit={handleSubmit} className="panel login-card">
+        <div className="brand">
+          <div className="brand-mark" aria-hidden="true">S</div>
           <div>
             <strong>SentinelFlow</strong>
-            <small>SOC sign in</small>
+            <small>Security operations</small>
           </div>
         </div>
-        {error && <div className="error-banner">{error}</div>}
-        <div style={{ display: 'grid', gap: 12 }}>
+        <div className="login-intro">
+          <h1>Welcome back</h1>
+          <p>Sign in to monitor security signals and manage active investigations.</p>
+        </div>
+        {error && <div className="error-banner" role="alert">{error}</div>}
+        <div className="login-fields">
           <label>
-            <small>Email</small>
+            Email address
             <input
               type="email"
               value={email}
               onChange={(event) => setEmail(event.target.value)}
               required
-              style={{ width: '100%', marginTop: 6 }}
+              autoComplete="email"
             />
           </label>
           <label>
-            <small>Password</small>
+            Password
             <input
               type="password"
               value={password}
               onChange={(event) => setPassword(event.target.value)}
               required
-              style={{ width: '100%', marginTop: 6 }}
+              autoComplete="current-password"
             />
           </label>
           <button type="submit" disabled={busy}>
             {busy ? 'Signing in…' : 'Sign in'}
           </button>
         </div>
+        <p className="login-footnote">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3" /></svg>
+          Protected workspace access
+        </p>
       </form>
-    </div>
+    </main>
   );
 }

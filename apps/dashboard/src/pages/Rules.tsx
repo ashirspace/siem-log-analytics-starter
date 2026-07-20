@@ -16,6 +16,7 @@ export function RulesPage() {
         <div>
           <p className="eyebrow">Detection engine</p>
           <h1>Rules</h1>
+          <p className="page-description">Understand and manage the logic protecting your environment.</p>
         </div>
       </div>
 

@@ -18,6 +18,7 @@ export function SettingsPage() {
         <div>
           <p className="eyebrow">Settings</p>
           <h1>Account &amp; access</h1>
+          <p className="page-description">Manage your profile, credentials, and workspace access controls.</p>
         </div>
       </div>
 

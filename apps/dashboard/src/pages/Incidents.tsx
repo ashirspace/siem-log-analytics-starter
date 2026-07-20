@@ -17,6 +17,7 @@ export function IncidentsPage() {
         <div>
           <p className="eyebrow">Incident management</p>
           <h1>Incidents</h1>
+          <p className="page-description">Track investigations, ownership, and response progress from detection to closure.</p>
         </div>
       </div>
 

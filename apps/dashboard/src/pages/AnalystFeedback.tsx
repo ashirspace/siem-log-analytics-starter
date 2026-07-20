@@ -42,6 +42,7 @@ export function AnalystFeedbackPage() {
         <div>
           <p className="eyebrow">Detection tuning</p>
           <h1>Analyst feedback</h1>
+          <p className="page-description">Turn investigation outcomes into more accurate, lower-noise detections.</p>
         </div>
         <div className="top-actions">
           <select value={feedbackType} onChange={(event) => setFeedbackType(event.target.value as typeof feedbackType)}>

@@ -21,6 +21,7 @@ export function OverviewPage() {
         <div>
           <p className="eyebrow">SOC Overview</p>
           <h1>Live posture</h1>
+          <p className="page-description">A clear view of your current risk, active investigations, and data coverage.</p>
         </div>
       </div>
 

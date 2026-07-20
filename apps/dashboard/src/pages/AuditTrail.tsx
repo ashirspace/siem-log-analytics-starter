@@ -17,6 +17,7 @@ export function AuditTrailPage() {
         <div>
           <p className="eyebrow">Compliance</p>
           <h1>Audit trail</h1>
+          <p className="page-description">Review a reliable history of security and administrative activity.</p>
         </div>
       </div>
 

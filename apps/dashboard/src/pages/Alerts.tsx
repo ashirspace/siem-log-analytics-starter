@@ -65,6 +65,7 @@ export function AlertsPage() {
         <div>
           <p className="eyebrow">Alert queue</p>
           <h1>Alerts</h1>
+          <p className="page-description">Review, prioritize, and resolve detection signals from one focused queue.</p>
         </div>
         <div className="top-actions">
           <select value={status} onChange={(event) => setStatus(event.target.value as typeof status)}>

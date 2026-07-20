@@ -77,6 +77,7 @@ export function LiveLogsPage() {
         <div>
           <p className="eyebrow">Streaming data</p>
           <h1>Live Logs</h1>
+          <p className="page-description">Search normalized security events as they arrive across your environment.</p>
         </div>
         <div className="top-actions">
           <button className="secondary" onClick={() => setPaused((value) => !value)}>

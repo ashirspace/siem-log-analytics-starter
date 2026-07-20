@@ -16,6 +16,7 @@ export function SourcesPage() {
         <div>
           <p className="eyebrow">Ingestion health</p>
           <h1>Sources</h1>
+          <p className="page-description">Confirm that every connected system is reporting fresh, usable data.</p>
         </div>
       </div>
 

@@ -72,6 +72,7 @@ export function ReportsPage() {
         <div>
           <p className="eyebrow">Reporting</p>
           <h1>Security reports</h1>
+          <p className="page-description">Create clear security summaries for stakeholders and investigations.</p>
         </div>
         <div className="top-actions">
           <select value={hours} onChange={(event) => setHours(Number(event.target.value))}>
