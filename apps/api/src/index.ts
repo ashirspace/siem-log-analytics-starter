@@ -53,7 +53,9 @@ registerAuthRoutes(app, {
   accessSecret: config.JWT_ACCESS_SECRET,
   refreshSecret: config.JWT_REFRESH_SECRET,
   accessTtl: config.JWT_ACCESS_TTL,
-  refreshTtlSeconds: 7 * 24 * 60 * 60
+  refreshTtlSeconds: 7 * 24 * 60 * 60,
+  rateLimitWindowMs: config.AUTH_RATE_LIMIT_WINDOW_MS,
+  rateLimitMax: config.AUTH_RATE_LIMIT_MAX
 });
 registerAlertRoutes(app, { db, io, broker, streamPrefix: config.NATS_STREAM_PREFIX, accessSecret: config.JWT_ACCESS_SECRET });
 registerIncidentRoutes(app, { db, io, broker, streamPrefix: config.NATS_STREAM_PREFIX, accessSecret: config.JWT_ACCESS_SECRET });

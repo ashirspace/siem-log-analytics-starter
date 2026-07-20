@@ -10,6 +10,7 @@ import {
 } from '@siem/auth';
 import { eq, and, isNull, gt } from 'drizzle-orm';
 import { requireAuth } from './middleware.js';
+import { createRateLimiter } from './rate-limit.js';
 import { authFailuresTotal } from '../metrics.js';
 
 export interface AuthRoutesConfig {
@@ -20,6 +21,8 @@ export interface AuthRoutesConfig {
   refreshTtlSeconds: number;
   maxFailedAttempts?: number;
   lockoutMinutes?: number;
+  rateLimitWindowMs?: number;
+  rateLimitMax?: number;
 }
 
 const loginSchema = z.object({ email: z.string().email(), password: z.string().min(1) });
@@ -33,8 +36,12 @@ const refreshSchema = z.object({ refreshToken: z.string().min(1) });
 export function registerAuthRoutes(app: express.Express, config: AuthRoutesConfig): void {
   const maxFailedAttempts = config.maxFailedAttempts ?? 5;
   const lockoutMinutes = config.lockoutMinutes ?? 15;
+  const loginRateLimiter = createRateLimiter({
+    windowMs: config.rateLimitWindowMs ?? 5 * 60 * 1000,
+    max: config.rateLimitMax ?? 20
+  });
 
-  app.post('/api/auth/login', async (req, res, next) => {
+  app.post('/api/auth/login', loginRateLimiter, async (req, res, next) => {
     try {
       const { email, password } = loginSchema.parse(req.body);
       const [user] = await config.db.select().from(schema.users).where(eq(schema.users.email, email));
@@ -80,7 +87,7 @@ export function registerAuthRoutes(app: express.Express, config: AuthRoutesConfi
     }
   });
 
-  app.post('/api/auth/refresh', async (req, res, next) => {
+  app.post('/api/auth/refresh', loginRateLimiter, async (req, res, next) => {
     try {
       const { refreshToken } = refreshSchema.parse(req.body);
       const tokenHash = hashRefreshToken(refreshToken);

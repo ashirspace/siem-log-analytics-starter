@@ -27,6 +27,13 @@ export const envSchema = z.object({
   JWT_ACCESS_TTL: z.string().default('15m'),
   JWT_REFRESH_TTL: z.string().default('7d'),
 
+  // Per-IP request rate limiting on /api/auth/login and /api/auth/refresh — separate from the
+  // existing per-account lockout in apps/api/src/auth/routes.ts, which only stops one account
+  // being brute-forced. This stops one source hammering the endpoint across many accounts, or
+  // just flooding it with requests.
+  AUTH_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(5 * 60 * 1000),
+  AUTH_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(20),
+
   ARCHIVE_PROVIDER: z.enum(['filesystem', 'minio']).default('filesystem'),
   ARCHIVE_PATH: z.string().default('./archive'),
   ARCHIVE_RETENTION_DAYS: z.coerce.number().int().positive().default(90),

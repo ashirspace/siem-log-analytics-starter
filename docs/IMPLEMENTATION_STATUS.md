@@ -540,6 +540,39 @@ Checklist actually executed against the fresh, empty stack (not assumed):
   ports during the isolated test) was restarted afterward and confirmed healthy with all of its
   pre-existing data intact (35 events, 22 alerts preserved across the stop/start cycle).
 
+## Production-hardening pass (post-Phase-8, after the SentinelFlow audit review)
+
+Working through the audit's "necessary before production" checklist, the items that don't
+require an external infra decision from the operator (SSO/MFA provider, secrets-manager choice):
+
+- **Per-IP rate limiting on login/refresh**: `apps/api/src/auth/rate-limit.ts`, a minimal
+  in-memory fixed-window limiter (no new dependency), wired onto `POST /api/auth/login` and
+  `/api/auth/refresh` — separate from the existing per-account lockout, which only stops one
+  account being brute-forced. Configurable via `AUTH_RATE_LIMIT_WINDOW_MS`/`AUTH_RATE_LIMIT_MAX`
+  (default: 20 requests per 5 minutes per IP). Live-verified: 20 requests from one IP succeeded
+  normally, the next returned `429` with a `Retry-After` header; normal login continued to work
+  immediately after rebuilding the container.
+- **Live RBAC verification** (`scripts/verify-rbac-live.ts`): the audit specifically flagged that
+  only `super_admin` had ever been exercised against a running server — the RBAC permission
+  table itself was unit-tested, but nothing had proven `requirePermission` actually rejects a
+  lower-privilege role in practice. This script creates a real `read_only` user, logs in for a
+  real JWT, and confirms: it CAN read alerts (`alerts:read`), it CANNOT patch an alert's status
+  (`alerts:write` → real `403`), and no token at all gets a real `401` — then deletes the test
+  user. Run live against the current stack: **4/4 checks passed**.
+- **CI pipeline** (`.github/workflows/ci.yml`): runs on every push/PR to `main` — `npm ci`,
+  build all packages, build both apps, run the full unit-test suite. Tests were previously only
+  ever run manually.
+- **`.env.example` rewritten**: the old one only had the 5 variables from the original demo
+  (`PORT`, `FRONTEND_ORIGIN`, `INGEST_API_KEY`, `N8N_ALERT_WEBHOOK_URL`, `DATA_DIR`) — stale
+  since the Postgres/NATS/JWT rebuild. Now documents every variable `packages/config` actually
+  reads, grouped by concern, with the optional-profile variables commented out rather than
+  omitted.
+
+Deliberately not attempted in this pass (need a real decision from whoever deploys this, not
+an engineering judgment call): SSO/OIDC + MFA, moving JWT secrets into an actual secrets
+manager, and TLS/reverse-proxy setup — all three are still called out in
+`docs/COST_OPTIMIZATION.md` and this file's "known limitations" below.
+
 ## Known limitations right now
 
 - `packages/clickhouse` is a working, tested adapter but is not wired into any `apps/api` route —
