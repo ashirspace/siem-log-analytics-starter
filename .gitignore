@@ -2,7 +2,8 @@ node_modules/
 dist/
 build/
 .env
-.env.*.local
+.env.*
+!.env.example
 *.log
 apps/api/data/
 archive/**
@@ -11,3 +12,21 @@ archive/**
 .vscode/
 .idea/
 *.tsbuildinfo
+
+# Confidential / secret material
+*.pem
+*.key
+*.crt
+*.cer
+*.p12
+*.pfx
+*.jks
+id_rsa*
+id_ed25519*
+*.kubeconfig
+kubeconfig
+secrets.yml
+secrets.yaml
+secrets.json
+credentials.json
+*.credentials
