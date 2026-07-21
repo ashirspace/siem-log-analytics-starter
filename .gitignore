@@ -6,12 +6,30 @@ build/
 !.env.example
 *.log
 apps/api/data/
+reports/**
+!reports/.gitkeep
 archive/**
 !archive/.gitkeep
 .DS_Store
 .vscode/
 .idea/
 *.tsbuildinfo
+
+# Build/test artifacts
+coverage/
+.nyc_output/
+.turbo/
+.cache/
+*.tmp
+tmp/
+temp/
+
+# OS / editor cruft
+Thumbs.db
+Desktop.ini
+*.swp
+*.swo
+*~
 
 # Confidential / secret material
 *.pem
