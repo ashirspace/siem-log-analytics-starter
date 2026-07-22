@@ -9,8 +9,15 @@ import {
   type GeoIpProvider,
   type ThreatIntelLookup
 } from '@siem/enrichment';
-import { calculateRiskScore, DetectionEngine, type DetectionContext, type StoredEvent } from '@siem/detection-engine';
-import { eq } from 'drizzle-orm';
+import {
+  calculateRiskScore,
+  classifyRiskScore,
+  DetectionEngine,
+  type DetectionContext,
+  type RiskScoringConfiguration,
+  type StoredEvent
+} from '@siem/detection-engine';
+import { and, eq } from 'drizzle-orm';
 import type { OnEventStored } from './consumer.js';
 import { alertsCreatedTotal, detectionDuration } from '../metrics.js';
 
@@ -26,12 +33,16 @@ export interface EnrichAndDetectDeps {
   geoIp: GeoIpProvider;
   engine: DetectionEngine;
   ruleIdByKey: Map<string, string>;
+  riskConfig: RiskScoringConfiguration;
 }
 
 /** Best-effort: creates/refreshes a `sources` row so source-silence checks (spec §14 rule 20)
  * have real lastEventAt data without requiring separate admin source registration yet. */
 async function touchSource(db: Database, tenantUuid: string, name: string, sourceType: string, integration: string | null): Promise<void> {
-  const [existing] = await db.select().from(schema.sources).where(eq(schema.sources.name, name));
+  const [existing] = await db
+    .select()
+    .from(schema.sources)
+    .where(and(eq(schema.sources.tenantId, tenantUuid), eq(schema.sources.name, name)));
   if (existing) {
     await db.update(schema.sources).set({ lastEventAt: new Date() }).where(eq(schema.sources.id, existing.id));
   } else {
@@ -56,18 +67,25 @@ export function createEnrichAndDetectHandler(deps: EnrichAndDetectDeps): OnEvent
     const destinationIpThreat = event.network.destinationIp ? await deps.threatIntel.ip(event.network.destinationIp) : [];
     const maxThreatConfidence = Math.max(0, ...[...sourceIpThreat, ...destinationIpThreat].map((match) => match.confidence));
 
-    const baseRiskScore = calculateRiskScore({
-      severity: event.event.severity,
-      assetCriticality: asset?.criticality,
-      privilegedUser: user?.privileged ?? event.user.privileged,
-      maxThreatConfidence,
-      publicFacing: asset?.publicFacing,
-      relatedEventCount: 1,
-      detectionConfidence: 70
-    });
-    await deps.db.update(schema.events).set({ riskScore: baseRiskScore }).where(eq(schema.events.id, eventRow.id));
+    const baseRiskScore = calculateRiskScore(
+      {
+        severity: event.event.severity,
+        assetCriticality: asset?.criticality,
+        privilegedUser: user?.privileged ?? event.user.privileged,
+        maxThreatConfidence,
+        publicFacing: asset?.publicFacing,
+        relatedEventCount: 1,
+        detectionConfidence: 100
+      },
+      deps.riskConfig
+    );
+    const scoredEvent = { ...event, event: { ...event.event, riskScore: baseRiskScore } };
+    await deps.db
+      .update(schema.events)
+      .set({ riskScore: baseRiskScore, document: scoredEvent })
+      .where(eq(schema.events.id, eventRow.id));
 
-    const detectionEvent: StoredEvent = { ...event, dbId: eventRow.id };
+    const detectionEvent: StoredEvent = { ...scoredEvent, dbId: eventRow.id };
     const context: DetectionContext = {
       db: deps.db,
       tenantUuid,
@@ -86,16 +104,28 @@ export function createEnrichAndDetectHandler(deps: EnrichAndDetectDeps): OnEvent
         continue;
       }
 
-      const alertRiskScore = calculateRiskScore({
-        severity: rule.severity,
-        assetCriticality: asset?.criticality,
-        privilegedUser: user?.privileged ?? event.user.privileged,
-        maxThreatConfidence,
-        publicFacing: asset?.publicFacing,
-        relatedEventCount: detection.relatedEventCount,
-        detectionConfidence: rule.confidence,
-        multiStageCorrelation: detection.multiStageCorrelation
-      });
+      const alertRiskScore = calculateRiskScore(
+        {
+          severity: rule.severity,
+          assetCriticality: asset?.criticality,
+          privilegedUser: user?.privileged ?? event.user.privileged,
+          maxThreatConfidence,
+          publicFacing: asset?.publicFacing,
+          relatedEventCount: detection.relatedEventCount,
+          detectionConfidence: rule.confidence,
+          multiStageCorrelation: detection.multiStageCorrelation,
+          ruleRiskWeight: rule.riskWeight
+        },
+        deps.riskConfig
+      );
+      const classification = classifyRiskScore(alertRiskScore, deps.riskConfig);
+      if (!classification.createAlert) {
+        deps.logger.debug(
+          { ruleId: rule.id, eventId: eventRow.id, riskScore: alertRiskScore, classification: classification.name },
+          'Detection retained as a scored event without creating an alert'
+        );
+        continue;
+      }
 
       const [alertRow] = await deps.db
         .insert(schema.alerts)
@@ -105,7 +135,7 @@ export function createEnrichAndDetectHandler(deps: EnrichAndDetectDeps): OnEvent
           ruleVersion: rule.version,
           title: detection.title,
           explanation: detection.explanation,
-          severity: rule.severity,
+          severity: classification.alertSeverity,
           confidence: rule.confidence,
           riskScore: alertRiskScore,
           status: 'open',
@@ -130,9 +160,30 @@ export function createEnrichAndDetectHandler(deps: EnrichAndDetectDeps): OnEvent
       }
       await deps.db.insert(schema.alertStatusHistory).values({ alertId: alertRow.id, toStatus: 'open', reason: 'Created by detection engine' });
 
-      await deps.broker.publish(subjectNames.alertsCreated, alertRow);
+      await deps.broker.publish(subjectNames.alertsCreated, {
+        ...alertRow,
+        classification: classification.name,
+        sourceEvent: {
+          id: eventRow.id,
+          source: scoredEvent.source,
+          sourceType: scoredEvent.sourceType,
+          timestamp: scoredEvent.timestamp,
+          requestId: scoredEvent.requestId,
+          riskScore: scoredEvent.event.riskScore
+        },
+        rule: {
+          id: rule.id,
+          version: rule.version,
+          severity: rule.severity,
+          confidence: rule.confidence,
+          riskWeight: rule.riskWeight
+        }
+      });
       alertsCreatedTotal.inc({ rule_id: rule.id });
-      deps.logger.info({ ruleId: rule.id, alertId: alertRow.id, dedupeKey: detection.dedupeKey }, 'Alert created');
+      deps.logger.info(
+        { ruleId: rule.id, alertId: alertRow.id, riskScore: alertRiskScore, classification: classification.name, dedupeKey: detection.dedupeKey },
+        'Alert created'
+      );
     }
   };
 }

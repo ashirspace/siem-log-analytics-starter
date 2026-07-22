@@ -9,6 +9,8 @@ export const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   API_PORT: z.coerce.number().int().positive().default(4000),
   DASHBOARD_PORT: z.coerce.number().int().positive().default(5173),
+  WORKER_HEALTH_PORT: z.coerce.number().int().positive().default(9100),
+  WORKER_MODE: z.enum(['pipeline', 'parser', 'enrichment', 'detection', 'report']).default('pipeline'),
   APP_BASE_URL: z.string().default('http://localhost:4000'),
   CORS_ORIGINS: z.string().default('http://localhost:5173'),
 
@@ -21,6 +23,14 @@ export const envSchema = z.object({
   NATS_USER: z.string().optional(),
   NATS_PASSWORD: z.string().optional(),
   NATS_STREAM_PREFIX: z.string().default('siem'),
+  NATS_CONNECT_MAX_ATTEMPTS: z.coerce.number().int().positive().default(10),
+  NATS_CONNECT_RETRY_MS: z.coerce.number().int().positive().default(2000),
+  NATS_CONSUMER_MAX_DELIVER: z.coerce.number().int().positive().default(5),
+  NATS_CONSUMER_BACKOFF_MS: z.coerce.number().int().positive().default(1000),
+  NATS_RECONNECT_WAIT_MS: z.coerce.number().int().positive().default(2000),
+  NATS_MAX_RECONNECT_ATTEMPTS: z.coerce.number().int().default(-1),
+  NATS_DUPLICATE_WINDOW_MS: z.coerce.number().int().positive().default(120_000),
+  NATS_MAX_BACKOFF_MS: z.coerce.number().int().positive().default(30_000),
 
   JWT_ACCESS_SECRET: z.string().min(16).default('dev-only-access-secret-change-me-0000000000'),
   JWT_REFRESH_SECRET: z.string().min(16).default('dev-only-refresh-secret-change-me-0000000000'),
@@ -41,6 +51,15 @@ export const envSchema = z.object({
 
   ENRICHMENT_DATA_PATH: z.string().default('./data'),
   SIGMA_RULES_PATH: z.string().default('./rules/sigma'),
+  PARSER_CONFIG_PATH: z.string().default('./config/parsers.json'),
+  NORMALIZATION_CONFIG_PATH: z.string().default('./config/normalization.json'),
+  DETECTION_RULES_PATH: z.string().default('./config/detection-rules.json'),
+  RISK_SCORING_CONFIG_PATH: z.string().default('./config/risk-scoring.json'),
+  DEFAULT_TENANT_ID: z.string().min(1).default('default'),
+  DEFAULT_ORGANIZATION_ID: z.string().min(1).default('default'),
+  ENABLE_BUILTIN_RULES: boolFromEnv.default('false'),
+  ENABLE_SIGMA_RULES: boolFromEnv.default('true'),
+  RULE_OVERRIDES_REFRESH_MS: z.coerce.number().int().positive().default(30_000),
 
   EVENT_STORE_PROVIDER: z.enum(['postgres', 'clickhouse']).default('postgres'),
   EVENT_RETENTION_DAYS: z.coerce.number().int().positive().default(90),
@@ -60,7 +79,17 @@ export const envSchema = z.object({
 
   N8N_ENABLED: boolFromEnv.default('false'),
   N8N_WEBHOOK_URL: z.string().optional(),
+  N8N_ALERT_WEBHOOK_URL: z.string().optional(),
   N8N_WEBHOOK_SECRET: z.string().optional(),
+  N8N_WEBHOOK_SECRET_HEADER: z.string().min(1).default('x-sentinel-signature'),
+  N8N_WEBHOOK_TIMEOUT_MS: z.coerce.number().int().positive().default(5000),
+  N8N_WEBHOOK_MAX_ATTEMPTS: z.coerce.number().int().positive().default(3),
+  N8N_WEBHOOK_RETRY_MS: z.coerce.number().int().positive().default(500),
+  ALERT_PAYLOAD_SCHEMA_VERSION: z.string().min(1).default('1.0.0'),
+  N8N_ALERT_EVENT_TYPE: z.string().min(1).default('sentinel.alert.created'),
+  SOCKET_LOG_EVENT: z.string().min(1).default('log:new'),
+  SOCKET_ALERT_EVENT: z.string().min(1).default('alert:new'),
+  SOCKET_READY_EVENT: z.string().min(1).default('system:ready'),
 
   MAIL_PROVIDER: z.enum(['none', 'mailpit', 'smtp']).default('none'),
   SMTP_HOST: z.string().optional(),
@@ -95,7 +124,45 @@ export const envSchema = z.object({
   PROMETHEUS_ENABLED: boolFromEnv.default('false'),
   METRICS_PORT: z.coerce.number().int().positive().default(9464),
 
-  INGEST_API_KEY: z.string().default('demo-key')
+  INGEST_API_KEY: z.string().min(1).optional(),
+  INGEST_API_KEYS: z.string().optional(),
+  INGEST_API_KEY_HEADER: z.string().min(1).default('x-api-key'),
+  INGEST_SOURCE_HEADER: z.string().min(1).default('x-log-source'),
+  INGEST_SOURCE_TYPE_HEADER: z.string().min(1).default('x-log-source-type'),
+  INGEST_INTEGRATION_HEADER: z.string().min(1).default('x-log-integration'),
+  INGEST_PARSER_HEADER: z.string().min(1).default('x-log-parser'),
+  INGEST_TENANT_HEADER: z.string().min(1).default('x-tenant-id'),
+  INGEST_DEFAULT_SOURCE: z.string().min(1).default('http-ingest'),
+  INGEST_DEFAULT_SOURCE_TYPE: z.string().min(1).default('application'),
+  INGEST_DEFAULT_INTEGRATION: z.string().min(1).default('http-json'),
+  INGEST_MAX_BATCH_SIZE: z.coerce.number().int().positive().max(10_000).default(1000),
+  INGEST_BODY_LIMIT: z.string().min(1).default('2mb')
+}).superRefine((config, context) => {
+  const configuredKeys = [
+    ...(config.INGEST_API_KEYS?.split(',') ?? []),
+    ...(config.INGEST_API_KEY ? [config.INGEST_API_KEY] : [])
+  ].map((key) => key.trim()).filter(Boolean);
+  if (config.NODE_ENV === 'production' && configuredKeys.length === 0) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['INGEST_API_KEYS'], message: 'At least one ingest API key is required in production' });
+  }
+  if (config.NODE_ENV === 'production' && configuredKeys.some((key) => key.length < 16)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['INGEST_API_KEYS'], message: 'Production ingest API keys must be at least 16 characters' });
+  }
+  if (config.NODE_ENV === 'production' && (config.JWT_ACCESS_SECRET.includes('dev-only') || config.JWT_ACCESS_SECRET.length < 32)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['JWT_ACCESS_SECRET'], message: 'Production access secret must be a unique value of at least 32 characters' });
+  }
+  if (config.NODE_ENV === 'production' && (config.JWT_REFRESH_SECRET.includes('dev-only') || config.JWT_REFRESH_SECRET.length < 32)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['JWT_REFRESH_SECRET'], message: 'Production refresh secret must be a unique value of at least 32 characters' });
+  }
+  if (config.NODE_ENV === 'production' && config.DATABASE_URL.includes('siem:siem@')) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['DATABASE_URL'], message: 'Production database credentials must not use the development defaults' });
+  }
+  if (config.N8N_ENABLED && !config.N8N_ALERT_WEBHOOK_URL && !config.N8N_WEBHOOK_URL) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['N8N_ALERT_WEBHOOK_URL'], message: 'An n8n webhook URL is required when N8N_ENABLED=true' });
+  }
+  if (config.NODE_ENV === 'production' && config.N8N_ENABLED && (!config.N8N_WEBHOOK_SECRET || config.N8N_WEBHOOK_SECRET.length < 16)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['N8N_WEBHOOK_SECRET'], message: 'Production n8n delivery requires a webhook secret of at least 16 characters' });
+  }
 });
 
 export type SiemConfig = z.infer<typeof envSchema>;

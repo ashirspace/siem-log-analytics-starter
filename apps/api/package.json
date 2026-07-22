@@ -16,6 +16,7 @@
     "@siem/broker": "0.1.0",
     "@siem/config": "0.1.0",
     "@siem/database": "0.1.0",
+    "@siem/event-schema": "0.1.0",
     "@siem/logger": "0.1.0",
     "cors": "^2.8.5",
     "dotenv": "^16.5.0",

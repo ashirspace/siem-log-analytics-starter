@@ -1,9 +1,1 @@
-export interface RawLogMessage {
-  tenantId?: string;
-  source: string;
-  sourceType: string;
-  integration?: string;
-  collector?: string;
-  parserOverride?: string;
-  payload: unknown;
-}
+export type { RawLogMessage } from '@siem/event-schema';

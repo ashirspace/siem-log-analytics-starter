@@ -1,160 +1,211 @@
-# SentinelFlow SIEM Log Analytics Starter
+# Sentinel Flow
 
-A practical, locally runnable SIEM learning project with a production-oriented architecture.
-
-It includes:
-
-- React + TypeScript SOC dashboard
-- Node.js + Express + Socket.IO backend
-- Real-time event streaming
-- Log normalization
-- Detection rules for brute force, suspicious PowerShell, privilege escalation, web attacks, error bursts, and malware keywords
-- Alert acknowledgement and closure
-- Synthetic security-log generator for safe testing
-- Downloadable HTML security reports
-- n8n alert-triage and scheduled-report workflows
-- Fluent Bit collection example
-- OpenSearch index template
-- Sigma rule examples
-- Docker Compose demo
-- Production schema and hardening checklist
-
-> The runnable demo stores recent events in memory and NDJSON files. This is useful for development and interviews, but it is not the final production storage layer. A real deployment should use a message bus, OpenSearch, PostgreSQL, strong authentication, encrypted transport, retention policies, and monitored redundancy.
-
-## 1. How the system works
+Sentinel Flow is a configuration-driven SIEM pipeline with one focused workflow:
 
 ```text
-Log Source
-  -> Collector / API
-  -> Normalize common fields
-  -> Store and stream the event
-  -> Run detection rules
-  -> Create alert when a rule matches
-  -> Push event and alert to React through WebSocket
-  -> Send alert to n8n
-  -> n8n creates an incident, sends notifications, and records an audit trail
-  -> Scheduled n8n workflow generates daily/weekly reports
+HTTP + API key
+  → durable NATS ingestion
+  → configurable parsing and canonical normalization
+  → declarative detection and risk scoring
+  → PostgreSQL alerts
+  → Socket.IO dashboard + signed n8n webhook
 ```
 
-### Demo path
+The API returns `202 Accepted` only after NATS JetStream confirms that the raw log is durable. The worker then parses, normalizes, redacts, stores, scores, and evaluates it automatically. Invalid content is routed to dead-letter storage; transient infrastructure failures use bounded redelivery with exponential backoff.
 
-```text
-Synthetic generator or curl
-  -> POST /api/logs
-  -> Node normalizer
-  -> NDJSON storage
-  -> Rule engine
-  -> Socket.IO
-  -> React dashboard
-  -> Optional n8n webhook
-```
+## Configuration model
 
-### Production path
+Pipeline behavior is external to the implementation:
 
-```text
-Servers / endpoints / apps / cloud
-  -> Fluent Bit / OpenTelemetry collector
-  -> Kafka or Redpanda
-  -> Parser + normalizer + enrichment workers
-  -> OpenSearch + raw archive
-  -> Sigma/correlation detection service
-  -> alert and incident service
-  -> n8n notification and response workflows
-  -> React SOC dashboard
-```
+| Concern | Source |
+|---|---|
+| API keys, headers, limits, service URLs, retry policy | Environment variables |
+| Parser order and custom field mappings | [`config/parsers.json`](config/parsers.json) |
+| Canonical severity and outcome mappings | [`config/normalization.json`](config/normalization.json) |
+| Detection predicates, thresholds, metadata, and templates | [`config/detection-rules.json`](config/detection-rules.json) |
+| Risk weights, alert thresholds, and classification behavior | [`config/risk-scoring.json`](config/risk-scoring.json) |
+| Live enabled/severity/confidence/suppression overrides | PostgreSQL `rules` table |
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full architecture.
+Configuration files are validated with Zod when the worker starts. Invalid files, duplicate rule IDs, unknown parser names, invalid regular expressions, or an unsafe production environment stop startup with a clear error. File changes require a worker restart; approved database overrides refresh on `RULE_OVERRIDES_REFRESH_MS` without a restart.
 
-## 2. Project structure
+## Dependencies
 
-```text
-siem-log-analytics-starter/
-├── backend/                       # Express, Socket.IO, normalizer, rule engine, reports
-├── frontend/                      # React/Vite SOC dashboard
-├── n8n/                           # Node-by-node workflows
-├── infra/fluent-bit/              # Example log collector configuration
-├── infra/opensearch/              # Index template
-├── rules/sigma/                   # Portable detection rule examples
-├── samples/                       # Example JSON logs
-├── scripts/                       # Test scripts
-├── docs/                          # Architecture, SQL schema, production checklist
-├── docker-compose.demo.yml        # Runnable dashboard + API
-└── docker-compose.infrastructure.yml # Optional learning infrastructure
-```
+- Docker Desktop with Docker Compose, or Node.js 22+ and npm
+- PostgreSQL 16
+- NATS 2.10 with JetStream
+- n8n only when automation delivery is enabled
 
-## 3. Fastest local run with Docker
+The dashboard, API, worker, PostgreSQL, and NATS are included in the Compose `lite` profile.
 
-Prerequisite: Docker Desktop.
+## Run locally with Docker
+
+1. Create the local environment:
+
+   ```bash
+   cp .env.example .env
+   ```
+
+2. Build the images and run the database migration:
+
+   ```bash
+   docker compose --profile lite build
+   docker compose --profile lite up migrate
+   ```
+
+3. Bootstrap the configured tenant and dashboard administrator:
+
+   ```bash
+   docker compose --profile lite run --rm --no-deps \
+     -e SEED_ADMIN_PASSWORD='Choose-A-Strong-Local-Password' \
+     api node packages/database/dist/seed.js
+   ```
+
+4. Start the pipeline:
+
+   ```bash
+   docker compose --profile lite up -d api worker dashboard
+   ```
+
+5. Open:
+
+   - Dashboard: `http://localhost:5174`
+   - API health: `http://localhost:4000/api/health`
+   - Worker health: `http://localhost:9100/health` when that port is exposed
+
+The local ingest key is `local-development-key`. It is intentionally public and must never be used outside local development.
+
+Stop the stack with `docker compose --profile lite down`. Add `-v` only when you intentionally want to delete PostgreSQL, NATS, and archive volumes.
+
+## Run locally without application containers
+
+Start only the infrastructure:
 
 ```bash
-cd siem-log-analytics-starter
-docker compose -f docker-compose.demo.yml up --build
+docker compose --profile lite up -d postgres nats
+npm ci
+DATABASE_URL=postgres://siem:siem@localhost:5432/siem npm run db:migrate
+DATABASE_URL=postgres://siem:siem@localhost:5432/siem \
+  SEED_ADMIN_PASSWORD='Choose-A-Strong-Local-Password' npm run db:seed
+cp apps/api/.env.example apps/api/.env
+cp apps/worker/.env.example apps/worker/.env
+cp apps/dashboard/.env.example apps/dashboard/.env
 ```
 
-Open:
-
-- Dashboard: `http://localhost:5173`
-- API health: `http://localhost:4000/api/health`
-
-Stop:
+Then run these in separate terminals:
 
 ```bash
-docker compose -f docker-compose.demo.yml down
+npm run dev:api
+npm run dev:worker
+npm run dev:dashboard
 ```
 
-Remove demo data too:
+The worker example uses paths relative to `apps/worker`, so its four configuration paths point to `../../config`.
 
-```bash
-docker compose -f docker-compose.demo.yml down -v
+## Production deployment
+
+Create a deployment environment from [`.env.example`](.env.example). At minimum, replace the database password, both JWT secrets, the ingest key, the dashboard origin, and the bootstrap administrator password. Production validation rejects known development database/JWT values, ingest keys shorter than 16 characters, missing ingest keys, and unsigned n8n delivery.
+
+```dotenv
+NODE_ENV=production
+POSTGRES_USER=sentinel
+POSTGRES_PASSWORD=CHANGE_ME_LONG_RANDOM_DATABASE_PASSWORD
+POSTGRES_DB=sentinel_flow
+JWT_ACCESS_SECRET=CHANGE_ME_WITH_AT_LEAST_32_RANDOM_CHARACTERS
+JWT_REFRESH_SECRET=CHANGE_ME_WITH_ANOTHER_32_RANDOM_CHARACTERS
+INGEST_API_KEY=CHANGE_ME_WITH_A_RANDOM_INGEST_KEY
+SEED_TENANT_NAME=production
+SEED_ADMIN_EMAIL=soc-admin@example.com
+SEED_ADMIN_PASSWORD=CHANGE_ME_WITH_A_STRONG_ADMIN_PASSWORD
+CORS_ORIGINS=https://sentinel.example.com
 ```
 
-## 4. Run without Docker
+Deploy behind a TLS reverse proxy or load balancer. Keep PostgreSQL and NATS on private networks, persist their data volumes, enable backups, and provide NATS credentials for deployments whose network boundary is not fully trusted. Build immutable images and mount reviewed configuration files read-only, as the Compose worker does.
 
-Prerequisite: Node.js 20 or newer.
-
-### Terminal 1 — backend
+Run the migration as a one-shot release step, bootstrap the tenant once, and then start the services:
 
 ```bash
-cd backend
-cp .env.example .env
-npm install
-npm run dev
+docker compose --env-file .env.production --profile lite build
+docker compose --env-file .env.production --profile lite up migrate
+docker compose --env-file .env.production --profile lite run --rm --no-deps \
+  api node packages/database/dist/seed.js
+docker compose --env-file .env.production --profile lite up -d api worker dashboard
 ```
 
-### Terminal 2 — frontend
+For multiple replicas, run one migration job, keep the NATS durable consumer name stable, and deploy the API and worker images from the same release so schema and payload versions remain aligned.
 
-```bash
-cd frontend
-cp .env.example .env
-npm install
-npm run dev
+## Connect a website or application
+
+Send logs to one of these endpoints:
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `POST` | `/api/logs` | One log object, raw JSON string, or ingest envelope |
+| `POST` | `/api/logs/bulk` | Array of 1–`INGEST_MAX_BATCH_SIZE` items |
+
+Authentication uses the header named by `INGEST_API_KEY_HEADER`, which defaults to `x-api-key`. Set one key with `INGEST_API_KEY`, or use comma-separated `INGEST_API_KEYS` during key rotation. Keys are compared using timing-safe equality and are never accepted in query parameters.
+
+Optional metadata can be supplied by an envelope or configured headers:
+
+| Metadata | Default header | Fallback |
+|---|---|---|
+| Source | `x-log-source` | `INGEST_DEFAULT_SOURCE` |
+| Source type | `x-log-source-type` | `INGEST_DEFAULT_SOURCE_TYPE` |
+| Integration | `x-log-integration` | `INGEST_DEFAULT_INTEGRATION` |
+| Parser override | `x-log-parser` | Automatic selection |
+| Tenant | `x-tenant-id` | `DEFAULT_TENANT_ID` |
+| Idempotency/request ID | `x-request-id` | Generated UUID |
+
+Reuse a stable `x-request-id` when retrying a request. It becomes the JetStream message ID, so broker-level retries are deduplicated. The canonical fingerprint also prevents the same tenant/event from being stored twice.
+
+### Accepted payloads
+
+A direct structured log:
+
+```json
+{
+  "timestamp": "2026-07-22T09:30:00.000Z",
+  "source": "identity-api",
+  "severity": "error",
+  "eventType": "authentication",
+  "action": "login",
+  "outcome": "failure",
+  "user": "admin",
+  "sourceIp": "203.0.113.25",
+  "message": "Failed login for admin"
+}
 ```
 
-Open `http://localhost:5173`.
+An envelope is useful when transport metadata must be separate from the raw event:
 
-## 5. Real-time testing
-
-Use the dashboard test buttons, or run:
-
-```bash
-./scripts/send-demo.sh bruteforce
-./scripts/send-demo.sh webattack
-./scripts/send-demo.sh powershell
-./scripts/send-demo.sh privilege
-./scripts/send-demo.sh normal
+```json
+{
+  "source": "identity-api",
+  "sourceType": "application",
+  "integration": "website-json",
+  "parserOverride": "application-json",
+  "payload": {
+    "time": "2026-07-22T09:30:00.000Z",
+    "level": "error",
+    "event": { "type": "authentication", "outcome": "failure" },
+    "user": { "name": "admin" },
+    "source": { "ip": "203.0.113.25" },
+    "message": "Failed login for admin"
+  }
+}
 ```
 
-### Send your own event
+The API also accepts a JSON string containing a syslog, Linux auth, Nginx access, or generic key/value line. Request bodies are limited by `INGEST_BODY_LIMIT`; individual raw strings are limited to 65,536 characters.
+
+### curl example
 
 ```bash
-curl -X POST http://localhost:4000/api/logs \
-  -H 'content-type: application/json' \
-  -H 'x-api-key: demo-key' \
-  -d '{
-    "timestamp":"2026-07-16T18:00:00.000Z",
-    "source":"my-node-api",
-    "service":"booking-api",
-    "host":"api-01",
+curl --request POST http://localhost:4000/api/logs \
+  --header 'content-type: application/json' \
+  --header 'x-api-key: local-development-key' \
+  --header 'x-request-id: identity-api-20260722-000001' \
+  --data '{
+    "timestamp":"2026-07-22T09:30:00.000Z",
+    "source":"identity-api",
     "severity":"error",
     "eventType":"authentication",
     "outcome":"failure",
@@ -164,231 +215,287 @@ curl -X POST http://localhost:4000/api/logs \
   }'
 ```
 
-Send that failed-login event five or more times within five minutes to trigger the brute-force rule.
+Expected response:
 
-### Bulk ingestion
+```http
+HTTP/1.1 202 Accepted
+content-type: application/json
 
-```bash
-curl -X POST http://localhost:4000/api/logs/bulk \
-  -H 'content-type: application/json' \
-  -H 'x-api-key: demo-key' \
-  -d '[
-    {"source":"api","severity":"info","message":"Request completed"},
-    {"source":"api","severity":"error","message":"Database timeout"}
-  ]'
+{"status":"accepted","accepted":1,"requestId":"identity-api-20260722-000001"}
 ```
 
-## 6. API endpoints
+`202` means the raw message is durable, not that asynchronous detection has finished. Invalid JSON/schema returns `400`, an invalid key returns `401`, and unavailable infrastructure returns `500` without exposing internal error details.
 
-| Method | Endpoint | Purpose |
-|---|---|---|
-| GET | `/api/health` | Service health |
-| POST | `/api/logs` | Ingest one event; requires `x-api-key` |
-| POST | `/api/logs/bulk` | Ingest up to 1,000 events |
-| GET | `/api/logs` | Search recent events |
-| GET | `/api/alerts` | Get alerts |
-| PATCH | `/api/alerts/:id` | Change alert status |
-| POST | `/api/incidents` | Create an incident, normally from n8n |
-| GET | `/api/incidents` | Get incidents |
-| GET | `/api/reports/summary?hours=24` | Report data for n8n |
-| POST | `/api/reports/generate` | Generate report data |
-| POST | `/api/test/generate` | Generate safe synthetic logs |
+### Application example
 
-## 7. Canonical event schema
+```js
+const event = {
+  timestamp: new Date().toISOString(),
+  source: 'checkout-api',
+  severity: 'warning',
+  eventType: 'configuration',
+  action: 'configuration-change',
+  user: 'release-bot',
+  message: 'Payment routing policy changed'
+};
 
-Every log is normalized into these main fields:
+const response = await fetch('https://sentinel.example.com/api/logs', {
+  method: 'POST',
+  headers: {
+    'content-type': 'application/json',
+    'x-api-key': process.env.SENTINEL_FLOW_API_KEY,
+    'x-request-id': crypto.randomUUID()
+  },
+  body: JSON.stringify(event)
+});
+
+if (!response.ok) throw new Error(`Sentinel Flow rejected the log: ${response.status}`);
+```
+
+Keep the API key server-side. A public browser application must send logs through its own backend; embedding the key in frontend JavaScript exposes it to every visitor.
+
+## Parsing and canonical normalization
+
+Parser selection follows `config/parsers.json`. Specific built-ins run before general parsers, and `fallback-text` must remain last. A custom mapping parser can read nested paths, regex capture groups, constants, and convert values to `string`, `number`, or `stringArray`.
+
+Example custom parser:
 
 ```json
 {
-  "id": "uuid",
-  "timestamp": "ISO-8601",
-  "receivedAt": "ISO-8601",
-  "source": "auth-service",
-  "sourceType": "application",
-  "host": "auth-01",
-  "service": "auth-service",
-  "environment": "production",
-  "severity": "high",
-  "eventType": "authentication",
-  "action": "login",
-  "outcome": "failure",
-  "user": "admin",
-  "sourceIp": "203.0.113.25",
-  "destinationIp": "10.0.1.15",
-  "processName": "powershell.exe",
-  "statusCode": 401,
-  "url": "/api/login",
-  "message": "Failed login",
-  "tags": ["internet-facing"]
+  "name": "checkout-json",
+  "version": "1.0.0",
+  "match": {
+    "inputType": "object",
+    "integrations": ["checkout"],
+    "requiredPaths": ["log.message"]
+  },
+  "fields": {
+    "timestamp": { "paths": ["time"] },
+    "message": { "paths": ["log.message"] },
+    "user": { "paths": ["actor.name"] },
+    "sourceIp": { "paths": ["client.address"] },
+    "statusCode": { "paths": ["response.status"], "type": "number" }
+  }
 }
 ```
 
-Do not allow every source to invent different field names. Field consistency is essential for cross-source correlation.
+Add its name to the top-level parser `order` array. Restart the worker after changing parser or normalization files.
 
-## 8. Detection rules included
+Every accepted input becomes the versioned canonical document below (example abbreviated only where arrays are empty):
 
-| Rule | Trigger | Severity |
-|---|---|---|
-| `AUTH-BRUTE-FORCE-001` | Five or more failed authentications from the same source/user in five minutes | High/Critical |
-| `IAM-PRIV-ESC-001` | Administrative or sudo privilege change | Critical |
-| `PROC-SUSPICIOUS-001` | Encoded shell or download-and-execute command | Critical |
-| `WEB-ATTACK-001` | SQLi, XSS, traversal, command-injection, or JNDI pattern | High |
-| `APP-ERROR-BURST-001` | Eight high/critical service events in one minute | High |
-| `MALWARE-KEYWORD-001` | High-confidence malware/C2 text indicator | Critical |
+```json
+{
+  "schemaVersion": "1.0.0",
+  "id": "1ea8570d-9f5e-45cc-8dd9-4eeb67653d18",
+  "fingerprint": "sha256:generated-value",
+  "timestamp": "2026-07-22T09:30:00.000Z",
+  "receivedAt": "2026-07-22T09:30:00.125Z",
+  "processedAt": "2026-07-22T09:30:00.126Z",
+  "tenantId": "default",
+  "organizationId": "default",
+  "source": "identity-api",
+  "sourceType": "application",
+  "collector": null,
+  "integration": "http-json",
+  "parser": { "name": "application-json", "version": "1.0.0" },
+  "host": { "id": null, "name": null, "ip": [], "criticality": null, "publicFacing": false },
+  "user": { "id": null, "name": "admin", "domain": null, "privileged": false },
+  "network": { "sourceIp": "203.0.113.25", "sourcePort": null, "destinationIp": null, "destinationPort": null, "protocol": null, "direction": null },
+  "http": { "method": null, "url": null, "path": null, "statusCode": null, "userAgent": null },
+  "process": { "name": null, "path": null, "pid": null, "parentName": null, "commandLine": null, "hash": null },
+  "event": { "category": "authentication", "type": "authentication", "action": null, "outcome": "failure", "code": null, "severity": "high", "riskScore": 55 },
+  "message": "Failed login for admin",
+  "rawMessage": "{...}",
+  "geo": { "country": null, "region": null, "city": null, "latitude": null, "longitude": null },
+  "threat": { "reputation": "unknown", "confidence": 0, "matches": [] },
+  "mitre": { "tactics": [], "techniques": [] },
+  "security": { "redacted": false, "redactedFields": [] },
+  "labels": {},
+  "tags": [],
+  "traceId": null,
+  "requestId": "identity-api-20260722-000001"
+}
+```
 
-The demo rules are intentionally understandable. Production rules should be versioned, tested, tuned against false positives, mapped to required data sources, and reviewed by security analysts.
+The complete required shape is enforced by `packages/event-schema`. Severity aliases, numeric boundaries, outcome aliases, default severity, and schema version come from `config/normalization.json`.
 
-Portable examples are available under `rules/sigma/`.
+## Declarative detection rules
 
-## 9. n8n automation
+Rules in `config/detection-rules.json` contain metadata, predicates, thresholds, risk weight, grouping, suppression, and analyst-facing templates. Supported condition operators are `equals`, `notEquals`, `contains`, `regex`, `in`, `exists`, `gte`, and `lte`. Match blocks support `all` and `any`.
 
-Use n8n for orchestration, not as the main high-volume log transport.
+Example threshold rule:
 
-### Real-time triage
+```json
+{
+  "id": "AUTH-FAILED-THRESHOLD-001",
+  "version": 1,
+  "enabled": true,
+  "name": "Repeated failed authentication",
+  "description": "Repeated failures for one source.",
+  "severity": "critical",
+  "confidence": 90,
+  "riskWeight": 12,
+  "requiredDataSources": ["application-auth"],
+  "mitreTactics": ["Credential Access"],
+  "mitreTechniques": ["T1110"],
+  "groupingFields": ["network.sourceIp", "user.name"],
+  "suppressionWindowSeconds": 120,
+  "falsePositiveGuidance": "Check for stale automation credentials.",
+  "recommendedAction": "Block or rate-limit the source and review targeted accounts.",
+  "match": {
+    "all": [
+      { "field": "event.type", "operator": "equals", "value": "authentication" },
+      { "field": "event.outcome", "operator": "equals", "value": "failure" }
+    ]
+  },
+  "threshold": {
+    "count": 5,
+    "windowSeconds": 300,
+    "groupBy": ["network.sourceIp"]
+  },
+  "titleTemplate": "Repeated failed authentication",
+  "explanationTemplate": "{{count}} failures from {{network.sourceIp}} in {{windowSeconds}} seconds."
+}
+```
 
-Open [n8n/ALERT_TRIAGE_WORKFLOW.md](n8n/ALERT_TRIAGE_WORKFLOW.md).
+The shipped configuration also demonstrates privilege escalation, web injection, non-critical configuration changes, and routine informational activity. Optional Sigma loading is controlled with `ENABLE_SIGMA_RULES`; legacy code-defined rules are disabled by default with `ENABLE_BUILTIN_RULES=false`.
 
-The flow is:
+## Risk scoring and four-tier classification
+
+For a fired rule, Sentinel Flow computes:
 
 ```text
-SIEM Alert Webhook
-  -> redact and normalize
-  -> severity decision
-  -> create incident
-  -> email/Slack/Teams/PagerDuty
-  -> write audit record
-  -> return success
+raw = severity base
+    + asset criticality bonus
+    + privileged-user bonus
+    + bounded threat-confidence bonus
+    + public-facing bonus
+    + bounded event-frequency bonus
+    + multi-stage correlation bonus
+    + (rule riskWeight × ruleRiskWeightMultiplier)
+
+risk = round(clamp(raw, minimum, maximum) × rule confidence / 100)
 ```
 
-Set in `backend/.env`:
+Every number in that formula is in `config/risk-scoring.json`. The default classifications are:
 
-```env
-N8N_ALERT_WEBHOOK_URL=http://localhost:5678/webhook/siem-alert
+| Classification | Score | Creates alert | Stored alert severity | Meaning |
+|---|---:|---|---|---|
+| Critical | 75–100 | Yes | Critical | Immediate action; examples include a failed-authentication threshold or privilege escalation |
+| Non-critical | 40–74 | Yes | Medium | Investigate; examples include unusual traffic or configuration changes |
+| Normal | 20–39 | No | Low if enabled later | Expected or low-risk activity retained as a scored event |
+| Informational | 0–19 | No | Informational if enabled later | Audit context such as routine rotation, scheduled tasks, or health checks |
+
+Classification names, minimum scores, whether an alert is created, and the resulting alert severity are all configurable. Canonical event severity and alert classification are intentionally separate: severity is source/rule context, while classification is the outcome of the complete risk calculation.
+
+## Socket.IO alerts
+
+Connect a Socket.IO client to the API origin. Event names are configured with `SOCKET_READY_EVENT`, `SOCKET_LOG_EVENT`, and `SOCKET_ALERT_EVENT`.
+
+```js
+import { io } from 'socket.io-client';
+
+const socket = io('https://sentinel.example.com');
+socket.on('alert:new', (alert) => {
+  console.log(alert.classification, alert.riskScore, alert.title);
+});
 ```
 
-### Daily report
+Example alert payload:
 
-Open [n8n/DAILY_REPORT_WORKFLOW.md](n8n/DAILY_REPORT_WORKFLOW.md).
+```json
+{
+  "id": "dd6c09a8-7056-4eaf-bf41-33caecac511e",
+  "createdAt": "2026-07-22T09:31:04.000Z",
+  "updatedAt": "2026-07-22T09:31:04.000Z",
+  "ruleId": "AUTH-FAILED-THRESHOLD-001",
+  "title": "Repeated failed authentication",
+  "description": "5 failed authentication events were observed for 203.0.113.25 within 300 seconds.",
+  "severity": "critical",
+  "status": "open",
+  "riskScore": 80,
+  "classification": "critical",
+  "mitreTactics": ["Credential Access"],
+  "mitreTechniques": ["T1110"],
+  "eventIds": [],
+  "sourceIp": "203.0.113.25",
+  "user": "admin",
+  "count": 5,
+  "sourceEvent": {
+    "id": "72f39f07-988b-49eb-aed0-bb605658aafd",
+    "source": "identity-api",
+    "sourceType": "application",
+    "timestamp": "2026-07-22T09:31:03.000Z",
+    "requestId": "identity-api-20260722-000005",
+    "riskScore": 85
+  },
+  "rule": {
+    "id": "AUTH-FAILED-THRESHOLD-001",
+    "version": 1,
+    "severity": "critical",
+    "confidence": 90,
+    "riskWeight": 12
+  }
+}
+```
 
-The flow is:
+Socket delivery is real-time and ephemeral; PostgreSQL remains the source of truth for reconnecting clients.
+
+## n8n automation
+
+Create an n8n Webhook node that accepts `POST`, activate the workflow, and configure a URL reachable from the API container:
+
+```dotenv
+N8N_ENABLED=true
+N8N_ALERT_WEBHOOK_URL=http://n8n:5678/webhook/sentinel-alert
+N8N_WEBHOOK_SECRET=a-long-random-shared-secret
+N8N_WEBHOOK_SECRET_HEADER=x-sentinel-signature
+```
+
+Start the automation profile with `docker compose --profile lite --profile automation up -d`.
+
+Sentinel Flow sends the same alert contract inside this versioned envelope:
+
+```json
+{
+  "schemaVersion": "1.0.0",
+  "type": "sentinel.alert.created",
+  "emittedAt": "2026-07-22T09:31:04.050Z",
+  "alert": {
+    "id": "dd6c09a8-7056-4eaf-bf41-33caecac511e",
+    "classification": "critical",
+    "riskScore": 80,
+    "ruleId": "AUTH-FAILED-THRESHOLD-001",
+    "sourceIp": "203.0.113.25"
+  }
+}
+```
+
+When a secret is configured, the selected header contains `sha256=<hex HMAC-SHA256 of the exact raw request body>`. Verify that signature before performing an action. Non-2xx responses and network failures use configured timeout, retry count, and exponential delay. Exhausted delivery causes the durable NATS alert message to be redelivered; n8n workflows should therefore use `alert.id` as their idempotency key.
+
+## Validation
+
+Run the complete static and automated suite:
+
+```bash
+npm run build
+npm run typecheck
+npm test
+docker compose config
+```
+
+For an end-to-end check, send five failed-authentication events with distinct timestamps/request IDs from one source IP within five minutes. The fifth event should produce a critical alert in PostgreSQL, the dashboard, Socket.IO, and n8n when enabled.
+
+## Relevant structure
 
 ```text
-Schedule Trigger
-  -> GET /api/reports/summary?hours=24
-  -> create HTML report
-  -> urgent/non-urgent route
-  -> email report
-  -> archive to Drive/S3
-  -> record report audit
+apps/api/                    HTTP ingestion, Socket.IO, n8n delivery
+apps/worker/                 Durable parse → normalize → detect → alert pipeline
+packages/event-schema/       Raw and canonical schemas
+packages/parsers/            Built-in and configurable parsers
+packages/normalization/      Configurable canonical mapping
+packages/detection-engine/   Declarative rules and risk scoring
+packages/broker/             NATS JetStream durability and retry
+packages/database/           PostgreSQL schema, migrations, bootstrap
+config/                      Runtime parser, normalization, rule, and risk files
 ```
-
-### Low-volume n8n ingestion
-
-Open [n8n/LOW_VOLUME_INGEST_WORKFLOW.md](n8n/LOW_VOLUME_INGEST_WORKFLOW.md). Use it only for a small lab or SaaS webhooks.
-
-## 10. Connect actual server logs
-
-### Application JSON logs
-
-Make your Node/Python/Java application write one JSON object per line. Include timestamp, level/severity, service, host, environment, request ID, trace ID, user ID where appropriate, source IP, action, outcome, and a safe message.
-
-Never log passwords, API keys, authorization headers, session cookies, card data, or complete sensitive request bodies.
-
-### Fluent Bit
-
-The example file is `infra/fluent-bit/fluent-bit.yaml`.
-
-It tails `*.json.log`, stores read offsets, enables filesystem buffering, adds collector/environment fields, and sends records to the demo API.
-
-For production, send to Kafka/Data Prepper/OpenSearch through TLS and authentication instead of directly to this demo endpoint.
-
-### Common sources to onboard
-
-1. Linux authentication, sudo, auditd, systemd, SSH
-2. Windows Event Logs and Sysmon
-3. Nginx/Apache/WAF/reverse proxy
-4. Node/Python/Java application JSON logs
-5. MySQL/PostgreSQL audit and slow query logs
-6. Firewall, VPN, DNS, DHCP, and proxy logs
-7. AWS CloudTrail/GuardDuty/VPC Flow Logs or equivalent cloud logs
-8. Identity provider and endpoint-security alerts
-9. CI/CD, GitHub, Kubernetes, and container logs
-
-Onboard a few high-value sources first. Validate parsing and detection before adding everything.
-
-## 11. Reports generated by the project
-
-The report contains:
-
-- Executive summary
-- Total events and alerts
-- Open and critical alerts
-- Severity distribution
-- Top log sources
-- Top source IPs
-- Top detection rules
-- Recommended actions
-
-The UI downloads an HTML report. n8n can email and archive the same report every day or week.
-
-## 12. Upgrade this demo toward industry level
-
-### Phase 1 — stable MVP
-
-- Add PostgreSQL for users, roles, rules, alerts, incidents, comments, and audit history.
-- Add JWT/OIDC authentication and RBAC.
-- Add configurable rules instead of hard-coded TypeScript rules.
-- Add pagination, saved searches, CSV/JSON export, and case management.
-- Add source-health monitoring and silence detection.
-
-### Phase 2 — real ingestion platform
-
-- Fluent Bit or OpenTelemetry agents on hosts.
-- Kafka/Redpanda topics: `logs.raw`, `logs.normalized`, `logs.dead-letter`, `alerts`, `audit`.
-- Stateless normalization/enrichment consumers.
-- OpenSearch hot indices plus raw object-storage archive.
-- Index lifecycle, snapshots, restore drills, and capacity alerts.
-
-### Phase 3 — detection engineering
-
-- Sigma rule repository in Git.
-- Rule compiler/query executor.
-- Threshold and temporal correlation rules.
-- Suppression, allowlists, deduplication, and maintenance windows.
-- Threat-intelligence enrichment and asset criticality.
-- Detection unit tests and replay testing.
-
-### Phase 4 — SOC operations
-
-- Investigation timeline, evidence attachments, analyst comments, ownership, SLA timers, escalation, and incident playbooks.
-- SSO, MFA, tenant isolation, immutable audit trail, and field-level access control.
-- Jira/ServiceNow/PagerDuty/Slack/Teams integrations.
-- Human approval before active containment.
-
-### Phase 5 — scale and resilience
-
-- Multi-node Kafka and OpenSearch.
-- Multi-zone deployment and backups.
-- Horizontal autoscaling for consumers and API.
-- Load tests using realistic events per second and retention requirements.
-- Monitoring for lag, dropped logs, parsing failures, index health, search latency, and workflow failure.
-
-Review [docs/PRODUCTION_CHECKLIST.md](docs/PRODUCTION_CHECKLIST.md) and [docs/production-schema.sql](docs/production-schema.sql).
-
-## 13. Important security boundaries
-
-- Do not expose the demo API publicly.
-- Change `demo-key` before connecting any real source.
-- Use HTTPS/mTLS and private networking.
-- Add rate limits and payload-size controls.
-- Validate event schemas.
-- Redact secrets and personal data.
-- Keep n8n credentials in its credential store.
-- Do not automatically block IPs, disable users, kill processes, or isolate machines without tested safeguards and human approval.
-- Define retention and privacy rules with your company before storing employee/customer logs.
-
-## 14. Portfolio explanation
-
-A concise way to present this project:
-
-> Built a real-time SIEM log-analysis platform using React, Node.js, WebSockets, structured log normalization, rule-based detections, MITRE-aligned alerting, n8n incident automation, and scheduled security reporting, with an upgrade path to Fluent Bit, Kafka, OpenSearch, PostgreSQL, and Sigma rules.

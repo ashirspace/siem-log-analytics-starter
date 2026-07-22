@@ -50,19 +50,66 @@ services:
       retries: 10
     restart: unless-stopped
 
+  migrate:
+    image: sentinel-flow-api:${SENTINEL_FLOW_IMAGE_TAG:-local}
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    profiles: ["lite", "automation", "analytics", "observability", "scale", "compatibility", "full"]
+    command: ["node", "packages/database/dist/migrate.js"]
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-siem}:${POSTGRES_PASSWORD:-siem}@postgres:5432/${POSTGRES_DB:-siem}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
   api:
+    image: sentinel-flow-api:${SENTINEL_FLOW_IMAGE_TAG:-local}
     build:
       context: .
       dockerfile: apps/api/Dockerfile
     profiles: ["lite", "automation", "analytics", "observability", "scale", "compatibility", "full"]
     environment:
-      NODE_ENV: production
+      NODE_ENV: ${NODE_ENV:-development}
       API_PORT: 4000
       DATABASE_URL: postgres://${POSTGRES_USER:-siem}:${POSTGRES_PASSWORD:-siem}@postgres:5432/${POSTGRES_DB:-siem}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-siem}
       NATS_URL: nats://nats:4222
-      FRONTEND_ORIGIN: http://localhost:5174
-      INGEST_API_KEY: ${INGEST_API_KEY:-demo-key}
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-dev-only-access-secret-change-me-0000000000}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-dev-only-refresh-secret-change-me-0000000000}
+      FRONTEND_ORIGIN: ${CORS_ORIGINS:-http://localhost:5174}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5174}
+      INGEST_API_KEY: ${INGEST_API_KEY:-local-development-key}
+      INGEST_API_KEYS: ${INGEST_API_KEYS:-}
+      INGEST_DEFAULT_SOURCE: ${INGEST_DEFAULT_SOURCE:-http-ingest}
+      INGEST_DEFAULT_SOURCE_TYPE: ${INGEST_DEFAULT_SOURCE_TYPE:-application}
+      INGEST_DEFAULT_INTEGRATION: ${INGEST_DEFAULT_INTEGRATION:-http-json}
+      INGEST_MAX_BATCH_SIZE: ${INGEST_MAX_BATCH_SIZE:-1000}
+      INGEST_BODY_LIMIT: ${INGEST_BODY_LIMIT:-2mb}
+      INGEST_API_KEY_HEADER: ${INGEST_API_KEY_HEADER:-x-api-key}
+      INGEST_SOURCE_HEADER: ${INGEST_SOURCE_HEADER:-x-log-source}
+      INGEST_SOURCE_TYPE_HEADER: ${INGEST_SOURCE_TYPE_HEADER:-x-log-source-type}
+      INGEST_INTEGRATION_HEADER: ${INGEST_INTEGRATION_HEADER:-x-log-integration}
+      INGEST_PARSER_HEADER: ${INGEST_PARSER_HEADER:-x-log-parser}
+      INGEST_TENANT_HEADER: ${INGEST_TENANT_HEADER:-x-tenant-id}
+      DEFAULT_TENANT_ID: ${DEFAULT_TENANT_ID:-default}
+      SEED_TENANT_NAME: ${SEED_TENANT_NAME:-default}
+      SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL:-admin@example.com}
+      SEED_ADMIN_DISPLAY_NAME: ${SEED_ADMIN_DISPLAY_NAME:-Sentinel Flow Administrator}
+      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-}
+      SOCKET_LOG_EVENT: ${SOCKET_LOG_EVENT:-log:new}
+      SOCKET_ALERT_EVENT: ${SOCKET_ALERT_EVENT:-alert:new}
+      SOCKET_READY_EVENT: ${SOCKET_READY_EVENT:-system:ready}
+      ALERT_PAYLOAD_SCHEMA_VERSION: ${ALERT_PAYLOAD_SCHEMA_VERSION:-1.0.0}
+      N8N_ENABLED: ${N8N_ENABLED:-false}
       N8N_ALERT_WEBHOOK_URL: ${N8N_ALERT_WEBHOOK_URL:-}
+      N8N_WEBHOOK_SECRET: ${N8N_WEBHOOK_SECRET:-}
+      N8N_WEBHOOK_SECRET_HEADER: ${N8N_WEBHOOK_SECRET_HEADER:-x-sentinel-signature}
+      N8N_ALERT_EVENT_TYPE: ${N8N_ALERT_EVENT_TYPE:-sentinel.alert.created}
+      N8N_WEBHOOK_TIMEOUT_MS: ${N8N_WEBHOOK_TIMEOUT_MS:-5000}
+      N8N_WEBHOOK_MAX_ATTEMPTS: ${N8N_WEBHOOK_MAX_ATTEMPTS:-3}
+      N8N_WEBHOOK_RETRY_MS: ${N8N_WEBHOOK_RETRY_MS:-500}
       DATA_DIR: /app/data
       REPORTS_PATH: /app/reports
     volumes:
@@ -76,32 +123,53 @@ services:
         condition: service_healthy
       nats:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     restart: unless-stopped
 
   worker:
+    image: sentinel-flow-worker:${SENTINEL_FLOW_IMAGE_TAG:-local}
     build:
       context: .
       dockerfile: apps/worker/Dockerfile
     profiles: ["lite", "automation", "analytics", "observability", "scale", "compatibility", "full"]
     environment:
-      NODE_ENV: production
+      NODE_ENV: ${NODE_ENV:-development}
       WORKER_MODE: pipeline
       DATABASE_URL: postgres://${POSTGRES_USER:-siem}:${POSTGRES_PASSWORD:-siem}@postgres:5432/${POSTGRES_DB:-siem}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-siem}
       NATS_URL: nats://nats:4222
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-dev-only-access-secret-change-me-0000000000}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-dev-only-refresh-secret-change-me-0000000000}
+      INGEST_API_KEY: ${INGEST_API_KEY:-local-development-key}
       ARCHIVE_PATH: /app/archive
       ENRICHMENT_DATA_PATH: /app/enrichment-data
       SIGMA_RULES_PATH: /app/sigma-rules
+      PARSER_CONFIG_PATH: /app/config/parsers.json
+      NORMALIZATION_CONFIG_PATH: /app/config/normalization.json
+      DETECTION_RULES_PATH: /app/config/detection-rules.json
+      RISK_SCORING_CONFIG_PATH: /app/config/risk-scoring.json
+      DEFAULT_TENANT_ID: ${DEFAULT_TENANT_ID:-default}
+      DEFAULT_ORGANIZATION_ID: ${DEFAULT_ORGANIZATION_ID:-default}
+      ENABLE_BUILTIN_RULES: ${ENABLE_BUILTIN_RULES:-false}
+      ENABLE_SIGMA_RULES: ${ENABLE_SIGMA_RULES:-true}
+      RULE_OVERRIDES_REFRESH_MS: ${RULE_OVERRIDES_REFRESH_MS:-30000}
+      NATS_CONSUMER_MAX_DELIVER: ${NATS_CONSUMER_MAX_DELIVER:-5}
+      NATS_CONSUMER_BACKOFF_MS: ${NATS_CONSUMER_BACKOFF_MS:-1000}
       GEOIP_PROVIDER: ${GEOIP_PROVIDER:-none}
       THREAT_INTEL_PROVIDER: ${THREAT_INTEL_PROVIDER:-local}
     volumes:
       - archive_data:/app/archive
       - ./data:/app/enrichment-data:ro
       - ./rules/sigma:/app/sigma-rules:ro
+      - ./config:/app/config:ro
     depends_on:
       postgres:
         condition: service_healthy
       nats:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     restart: unless-stopped
 
   dashboard:
@@ -109,7 +177,7 @@ services:
       context: .
       dockerfile: apps/dashboard/Dockerfile
       args:
-        VITE_API_URL: http://localhost:4000
+        VITE_API_URL: ${VITE_API_URL:-http://localhost:4000}
     profiles: ["lite", "automation", "analytics", "observability", "scale", "compatibility", "full"]
     depends_on:
       - api

@@ -12,7 +12,8 @@
   },
   "dependencies": {
     "@siem/event-schema": "0.1.0",
-    "@siem/parsers": "0.1.0"
+    "@siem/parsers": "0.1.0",
+    "zod": "^3.25.0"
   },
   "devDependencies": {
     "typescript": "^5.8.0",

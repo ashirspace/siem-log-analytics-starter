@@ -6,6 +6,7 @@ import { linuxAuthParser } from '../parsers/linux-auth-parser.js';
 import { nginxAccessParser } from '../parsers/nginx-access-parser.js';
 import { genericKvParser } from '../parsers/generic-kv-parser.js';
 import { fallbackTextParser } from '../parsers/fallback-text-parser.js';
+import { createConfigurableParser, parserConfigurationSchema } from '../configurable.js';
 
 const registry = new ParserRegistry();
 
@@ -153,5 +154,45 @@ describe('ParserRegistry selection order', () => {
       expect(parser.name).toBeTruthy();
       expect(parser.version).toBeTruthy();
     }
+  });
+});
+
+describe('configuration-driven parser', () => {
+  it('maps nested source fields without changing parser code', () => {
+    const definition = parserConfigurationSchema.parse({
+      version: 1,
+      order: ['nested-app', 'fallback-text'],
+      custom: [
+        {
+          name: 'nested-app',
+          version: '1.0.0',
+          match: { inputType: 'object', requiredPaths: ['log.message'] },
+          fields: {
+            message: { paths: ['log.message'] },
+            user: { paths: ['actor.name'] },
+            sourceIp: { paths: ['client.address'] },
+            statusCode: { paths: ['response.status'], type: 'number' },
+            tags: { paths: ['labels'], type: 'stringArray' }
+          }
+        }
+      ]
+    }).custom[0]!;
+    const parser = createConfigurableParser(definition);
+    const input = {
+      log: { message: 'authentication failed' },
+      actor: { name: 'admin' },
+      client: { address: '203.0.113.10' },
+      response: { status: '401' },
+      labels: { environment: 'production' }
+    };
+
+    expect(parser.canParse(input, {})).toBe(true);
+    expect(parser.parse(input, {})).toMatchObject({
+      message: 'authentication failed',
+      user: 'admin',
+      sourceIp: '203.0.113.10',
+      statusCode: 401,
+      tags: ['environment:production']
+    });
   });
 });

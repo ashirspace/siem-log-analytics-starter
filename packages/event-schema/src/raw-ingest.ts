@@ -13,11 +13,24 @@ export const rawIngestSchema = z.union([z.string().min(1).max(65_536), z.record(
 export type RawIngestPayload = z.infer<typeof rawIngestSchema>;
 
 export const rawIngestEnvelopeSchema = z.object({
+  tenantId: z.string().min(1).optional(),
   source: z.string().optional(),
   sourceType: z.string().optional(),
   integration: z.string().optional(),
   collector: z.string().optional(),
+  parserOverride: z.string().min(1).optional(),
   payload: rawIngestSchema
 });
 
 export type RawIngestEnvelope = z.infer<typeof rawIngestEnvelopeSchema>;
+
+export interface RawLogMessage {
+  tenantId?: string;
+  source: string;
+  sourceType: string;
+  integration?: string;
+  collector?: string;
+  parserOverride?: string;
+  requestId?: string;
+  payload: RawIngestPayload;
+}

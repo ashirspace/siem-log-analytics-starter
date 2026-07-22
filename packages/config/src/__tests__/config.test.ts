@@ -29,4 +29,21 @@ describe('loadConfig', () => {
     const second = loadConfig({ API_PORT: '9999' });
     expect(second.API_PORT).toBe(first.API_PORT);
   });
+
+  it('rejects missing or weak production secrets', () => {
+    expect(() => loadConfig({ NODE_ENV: 'production' })).toThrow(/INGEST_API_KEYS/);
+    resetConfigCacheForTests();
+    expect(() =>
+      loadConfig({
+        NODE_ENV: 'production',
+        INGEST_API_KEY: 'a-production-ingest-key',
+        JWT_ACCESS_SECRET: 'a-unique-access-secret-that-is-long-enough',
+        JWT_REFRESH_SECRET: 'a-unique-refresh-secret-that-is-long-enough'
+      })
+    ).toThrow(/DATABASE_URL/);
+  });
+
+  it('requires a webhook URL whenever n8n delivery is enabled', () => {
+    expect(() => loadConfig({ N8N_ENABLED: 'true' })).toThrow(/N8N_ALERT_WEBHOOK_URL/);
+  });
 });
