@@ -20,8 +20,7 @@ Both are heavier processes (JVM + Lucene; a full Kafka-compatible broker) than t
 target audience — a laptop, a small SOC, a portfolio demo — needs. NATS JetStream and Postgres
 cover the same durability/query guarantees at a fraction of the memory footprint for the volume
 this project is designed for. Both remain available as `compatibility`-profile containers
-(verified to start and respond — see `docs/IMPLEMENTATION_STATUS.md` Phase 7) so a real
-migration path exists without redesigning the pipeline.
+so a migration path exists without redesigning the pipeline.
 
 ## Running without each optional piece
 

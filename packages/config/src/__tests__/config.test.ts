@@ -1,11 +1,17 @@
 import { describe, expect, it, beforeEach } from 'vitest';
 import { loadConfig, resetConfigCacheForTests } from '../index.js';
 
+const requiredConfig = {
+  DATABASE_URL: 'postgres://test:test@localhost:5432/test',
+  JWT_ACCESS_SECRET: 'test-access-secret-at-least-16',
+  JWT_REFRESH_SECRET: 'test-refresh-secret-at-least-16'
+};
+
 describe('loadConfig', () => {
   beforeEach(() => resetConfigCacheForTests());
 
   it('applies the documented zero-cost defaults when unset', () => {
-    const config = loadConfig({});
+    const config = loadConfig(requiredConfig);
     expect(config.EVENT_STORE_PROVIDER).toBe('postgres');
     expect(config.ARCHIVE_PROVIDER).toBe('filesystem');
     expect(config.CORRELATION_PROVIDER).toBe('postgres');
@@ -16,22 +22,22 @@ describe('loadConfig', () => {
   });
 
   it('rejects an invalid enum value with a readable error', () => {
-    expect(() => loadConfig({ AI_PROVIDER: 'openai' })).toThrow(/AI_PROVIDER/);
+    expect(() => loadConfig({ ...requiredConfig, AI_PROVIDER: 'openai' })).toThrow(/AI_PROVIDER/);
   });
 
   it('coerces numeric ports from string env vars', () => {
-    const config = loadConfig({ API_PORT: '4100' });
+    const config = loadConfig({ ...requiredConfig, API_PORT: '4100' });
     expect(config.API_PORT).toBe(4100);
   });
 
   it('caches the parsed result across calls until reset', () => {
-    const first = loadConfig({ API_PORT: '4100' });
-    const second = loadConfig({ API_PORT: '9999' });
+    const first = loadConfig({ ...requiredConfig, API_PORT: '4100' });
+    const second = loadConfig({ ...requiredConfig, API_PORT: '9999' });
     expect(second.API_PORT).toBe(first.API_PORT);
   });
 
   it('rejects missing or weak production secrets', () => {
-    expect(() => loadConfig({ NODE_ENV: 'production' })).toThrow(/INGEST_API_KEYS/);
+    expect(() => loadConfig({ ...requiredConfig, NODE_ENV: 'production' })).toThrow(/INGEST_API_KEYS/);
     resetConfigCacheForTests();
     expect(() =>
       loadConfig({
@@ -44,6 +50,6 @@ describe('loadConfig', () => {
   });
 
   it('requires a webhook URL whenever n8n delivery is enabled', () => {
-    expect(() => loadConfig({ N8N_ENABLED: 'true' })).toThrow(/N8N_ALERT_WEBHOOK_URL/);
+    expect(() => loadConfig({ ...requiredConfig, N8N_ENABLED: 'true' })).toThrow(/N8N_ALERT_WEBHOOK_URL/);
   });
 });

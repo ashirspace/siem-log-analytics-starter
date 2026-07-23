@@ -27,7 +27,8 @@ import { getDb, schema } from '@siem/database';
 import { and, eq, gte } from 'drizzle-orm';
 
 const API_BASE_URL = process.env.API_BASE_URL ?? 'http://localhost:4000';
-const INGEST_API_KEY = process.env.INGEST_API_KEY ?? 'demo-key';
+const INGEST_API_KEY = process.env.INGEST_API_KEY;
+if (!INGEST_API_KEY) throw new Error('INGEST_API_KEY is required to run detection regression tests');
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const FIXTURES_DIR = process.env.FIXTURES_DIR ?? path.join(__dirname, '..', 'fixtures', 'detection-regression');
 

@@ -3,6 +3,12 @@ import type { NextFunction, Request, Response } from 'express';
 import { loadConfig, resetConfigCacheForTests } from '@siem/config';
 import { buildRawLogMessage, createIngestAuthentication } from '../ingest.js';
 
+const requiredConfig = {
+  DATABASE_URL: 'postgres://test:test@localhost:5432/test',
+  JWT_ACCESS_SECRET: 'test-access-secret-at-least-16',
+  JWT_REFRESH_SECRET: 'test-refresh-secret-at-least-16'
+};
+
 function requestWith(headers: Record<string, string>, body: unknown = {}): Request {
   return {
     body,
@@ -16,7 +22,7 @@ describe('HTTP ingestion boundary', () => {
   beforeEach(() => resetConfigCacheForTests());
 
   it('rejects an invalid API key and accepts a configured key', () => {
-    const config = loadConfig({ INGEST_API_KEYS: 'first-key,second-key' });
+    const config = loadConfig({ ...requiredConfig, INGEST_API_KEYS: 'first-key,second-key' });
     const middleware = createIngestAuthentication(config);
     const json = vi.fn();
     const response = { status: vi.fn(() => ({ json })) } as unknown as Response;
@@ -31,7 +37,7 @@ describe('HTTP ingestion boundary', () => {
   });
 
   it('builds a validated durable message from an envelope and configured headers', () => {
-    const config = loadConfig({ INGEST_API_KEY: 'test-key' });
+    const config = loadConfig({ ...requiredConfig, INGEST_API_KEY: 'test-key' });
     const request = requestWith(
       { 'x-log-source-type': 'api', 'x-log-integration': 'checkout' },
       {

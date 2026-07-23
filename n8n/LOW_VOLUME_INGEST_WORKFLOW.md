@@ -48,7 +48,7 @@ return {
 
 - Method: POST
 - URL: `http://host.docker.internal:4000/api/logs`
-- Header: `X-API-Key: demo-key`
+- Header: `X-API-Key: {{$env.SIEM_INGEST_API_KEY}}`
 - Body: `={{ $json }}`
 - Content type: JSON
 

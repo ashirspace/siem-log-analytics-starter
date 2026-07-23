@@ -14,7 +14,7 @@ export const envSchema = z.object({
   APP_BASE_URL: z.string().default('http://localhost:4000'),
   CORS_ORIGINS: z.string().default('http://localhost:5173'),
 
-  DATABASE_URL: z.string().default('postgres://siem:siem@localhost:5432/siem'),
+  DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),
   POSTGRES_USER: z.string().default('siem'),
   POSTGRES_PASSWORD: z.string().default('siem'),
   POSTGRES_DB: z.string().default('siem'),
@@ -32,8 +32,8 @@ export const envSchema = z.object({
   NATS_DUPLICATE_WINDOW_MS: z.coerce.number().int().positive().default(120_000),
   NATS_MAX_BACKOFF_MS: z.coerce.number().int().positive().default(30_000),
 
-  JWT_ACCESS_SECRET: z.string().min(16).default('dev-only-access-secret-change-me-0000000000'),
-  JWT_REFRESH_SECRET: z.string().min(16).default('dev-only-refresh-secret-change-me-0000000000'),
+  JWT_ACCESS_SECRET: z.string().min(16, 'JWT_ACCESS_SECRET must contain at least 16 characters'),
+  JWT_REFRESH_SECRET: z.string().min(16, 'JWT_REFRESH_SECRET must contain at least 16 characters'),
   JWT_ACCESS_TTL: z.string().default('15m'),
   JWT_REFRESH_TTL: z.string().default('7d'),
 

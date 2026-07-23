@@ -4,10 +4,8 @@ import { API_URL, apiV2, getAccessToken } from '../lib/apiClient';
 import type { ReportSummary } from '../types';
 
 /**
- * The executive-summary view here still generates from the legacy (now Postgres-backed, see
- * docs/IMPLEMENTATION_STATUS.md) v1 report endpoint for its on-page numbers. PDF export goes
- * through the real, persisted /api/v2/reports/* endpoints instead, since that's the path that
- * actually renders and stores a PDF file server-side (apps/api/src/lib/reports/render-pdf.ts).
+ * The executive-summary view generates from the Postgres-backed endpoint. PDF export uses the
+ * persisted /api/v2/reports/* endpoints that render and store the file server-side.
  */
 export function ReportsPage() {
   const [report, setReport] = useState<ReportSummary | null>(null);

@@ -35,4 +35,4 @@ pipeline:
       format: json
       json_date_key: timestamp
       header:
-        - X-API-Key demo-key
+        - X-API-Key ${INGEST_API_KEY}

@@ -1,6 +1,10 @@
 import 'dotenv/config';
 import { defineConfig } from 'drizzle-kit';
 
+if (!process.env.DATABASE_URL) {
+  throw new Error('DATABASE_URL is required to use Drizzle tooling');
+}
+
 // Points at the compiled schema (npm run build must run first) rather than the .ts source:
 // drizzle-kit's single-file require hook does not resolve this repo's NodeNext-style
 // relative imports (`./enums.js` pointing at `enums.ts`), so pointing it at src/schema
@@ -11,6 +15,6 @@ export default defineConfig({
   out: './migrations',
   dialect: 'postgresql',
   dbCredentials: {
-    url: process.env.DATABASE_URL ?? 'postgres://siem:siem@localhost:5432/siem'
+    url: process.env.DATABASE_URL
   }
 });

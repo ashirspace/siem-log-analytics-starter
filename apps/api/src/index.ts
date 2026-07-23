@@ -11,7 +11,6 @@ import cors from 'cors';
 import express from 'express';
 import { Server } from 'socket.io';
 import { z } from 'zod';
-import { generateAttackSequence } from './generator.js';
 import { registerHealthRoutes } from './health.js';
 import { buildReportFromPostgres } from './report.js';
 import { registerAuthRoutes } from './auth/routes.js';
@@ -114,26 +113,6 @@ app.post('/api/logs/bulk', authenticateIngest, async (request, response, next) =
     );
     for (const message of messages) await publishToDurablePipeline(message);
     response.status(202).json({ status: 'accepted', accepted: messages.length, requestId: batchRequestId });
-  } catch (error) {
-    next(error);
-  }
-});
-
-app.post('/api/test/generate', async (request, response, next) => {
-  try {
-    const type = String(request.body?.type ?? 'normal');
-    const payloads = generateAttackSequence(type);
-    for (const [index, payload] of payloads.entries()) {
-      await publishToDurablePipeline({
-        tenantId: config.DEFAULT_TENANT_ID,
-        source: config.INGEST_DEFAULT_SOURCE,
-        sourceType: config.INGEST_DEFAULT_SOURCE_TYPE,
-        integration: config.INGEST_DEFAULT_INTEGRATION,
-        requestId: `test:${type}:${index + 1}:${randomUUID()}`,
-        payload
-      });
-    }
-    response.status(201).json({ generated: payloads.length, type });
   } catch (error) {
     next(error);
   }

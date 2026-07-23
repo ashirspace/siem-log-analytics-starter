@@ -6,35 +6,41 @@ import { getDb, schema } from './client.js';
 
 const logger = createLogger({ service: 'db-seed' });
 
-const tenantName = process.env.SEED_TENANT_NAME ?? 'default';
-const adminEmail = process.env.SEED_ADMIN_EMAIL ?? 'admin@example.com';
-const adminPassword = process.env.SEED_ADMIN_PASSWORD ?? 'ChangeMe123!';
-const adminDisplayName = process.env.SEED_ADMIN_DISPLAY_NAME ?? 'Sentinel Flow Administrator';
+const tenantName = process.env.SEED_TENANT_NAME;
+const adminEmail = process.env.SEED_ADMIN_EMAIL;
+const adminPassword = process.env.SEED_ADMIN_PASSWORD;
+const adminDisplayName = process.env.SEED_ADMIN_DISPLAY_NAME;
 
 async function main(): Promise<void> {
-  if (process.env.NODE_ENV === 'production' && !process.env.SEED_ADMIN_PASSWORD) {
-    throw new Error('SEED_ADMIN_PASSWORD must be set when seeding a production deployment');
+  const missing = [
+    ['SEED_TENANT_NAME', tenantName],
+    ['SEED_ADMIN_EMAIL', adminEmail],
+    ['SEED_ADMIN_PASSWORD', adminPassword],
+    ['SEED_ADMIN_DISPLAY_NAME', adminDisplayName]
+  ].filter(([, value]) => !value).map(([name]) => name);
+  if (missing.length > 0) {
+    throw new Error(`Missing required seed configuration: ${missing.join(', ')}`);
   }
   const db = getDb();
 
-  let [tenant] = await db.select().from(schema.tenants).where(eq(schema.tenants.name, tenantName));
+  let [tenant] = await db.select().from(schema.tenants).where(eq(schema.tenants.name, tenantName!));
   if (!tenant) {
-    const inserted = await db.insert(schema.tenants).values({ name: tenantName }).returning();
+    const inserted = await db.insert(schema.tenants).values({ name: tenantName! }).returning();
     tenant = inserted[0];
     if (!tenant) throw new Error('Failed to create default tenant');
     logger.info({ tenantId: tenant.id }, 'Created default tenant');
   }
   if (!tenant) throw new Error('Default tenant not found and could not be created');
 
-  const [existingAdmin] = await db.select().from(schema.users).where(eq(schema.users.email, adminEmail));
+  const [existingAdmin] = await db.select().from(schema.users).where(eq(schema.users.email, adminEmail!));
   if (!existingAdmin) {
-    const passwordHash = await hashPassword(adminPassword);
+    const passwordHash = await hashPassword(adminPassword!);
     await db.insert(schema.users).values({
       tenantId: tenant.id,
-      email: adminEmail,
+      email: adminEmail!,
       passwordHash,
       role: 'super_admin',
-      displayName: adminDisplayName
+      displayName: adminDisplayName!
     });
     logger.warn(
       { email: adminEmail, tenant: tenantName },

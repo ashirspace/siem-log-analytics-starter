@@ -19,12 +19,8 @@ export interface LegacyRoutesConfig {
 }
 
 /**
- * The original demo's unauthenticated v1 routes (/api/logs, /api/alerts, /api/incidents),
- * pointed at the durable Postgres pipeline instead of the in-memory Store that used to back
- * them — see docs/IMPLEMENTATION_STATUS.md's "Live Logs still reads the legacy stream" gap.
- * These stay unauthenticated (matching the original demo's contract for the Live Logs page and
- * any existing curl-based integration), scoped to the single default tenant since there is no
- * JWT here to read a tenantId from.
+ * Compatibility read routes for the dashboard. They query the durable Postgres pipeline and
+ * remain scoped to the configured default tenant because this API surface does not carry a JWT.
  */
 export function registerLegacyRoutes(app: express.Express, config: LegacyRoutesConfig): void {
   const { db } = config;

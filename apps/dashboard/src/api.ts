@@ -20,10 +20,6 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
 export const api = {
   logs: () => request<LogEvent[]>('/api/logs?limit=300'),
   alerts: () => request<Alert[]>('/api/alerts?limit=100'),
-  generate: (type: string) => request<{ generated: number }>(`/api/test/generate`, {
-    method: 'POST',
-    body: JSON.stringify({ type })
-  }),
   report: (hours = 24) => request<ReportSummary>('/api/reports/generate', {
     method: 'POST',
     body: JSON.stringify({ hours })

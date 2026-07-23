@@ -45,6 +45,9 @@ The dashboard, API, worker, PostgreSQL, and NATS are included in the Compose `li
    cp .env.example .env
    ```
 
+   Replace every `CHANGE_ME` value in `.env`. Sentinel Flow has no built-in database,
+   dashboard, JWT, or ingestion credentials.
+
 2. Build the images and run the database migration:
 
    ```bash
@@ -55,9 +58,7 @@ The dashboard, API, worker, PostgreSQL, and NATS are included in the Compose `li
 3. Bootstrap the configured tenant and dashboard administrator:
 
    ```bash
-   docker compose --profile lite run --rm --no-deps \
-     -e SEED_ADMIN_PASSWORD='Choose-A-Strong-Local-Password' \
-     api node packages/database/dist/seed.js
+   docker compose --profile lite run --rm --no-deps api node packages/database/dist/seed.js
    ```
 
 4. Start the pipeline:
@@ -72,7 +73,7 @@ The dashboard, API, worker, PostgreSQL, and NATS are included in the Compose `li
    - API health: `http://localhost:4000/api/health`
    - Worker health: `http://localhost:9100/health` when that port is exposed
 
-The local ingest key is `local-development-key`. It is intentionally public and must never be used outside local development.
+The ingest key is the unique value you placed in `INGEST_API_KEY`. Keep it server-side.
 
 Stop the stack with `docker compose --profile lite down`. Add `-v` only when you intentionally want to delete PostgreSQL, NATS, and archive volumes.
 
@@ -83,9 +84,8 @@ Start only the infrastructure:
 ```bash
 docker compose --profile lite up -d postgres nats
 npm ci
-DATABASE_URL=postgres://siem:siem@localhost:5432/siem npm run db:migrate
-DATABASE_URL=postgres://siem:siem@localhost:5432/siem \
-  SEED_ADMIN_PASSWORD='Choose-A-Strong-Local-Password' npm run db:seed
+DATABASE_URL="$DATABASE_URL" npm run db:migrate
+npm run db:seed
 cp apps/api/.env.example apps/api/.env
 cp apps/worker/.env.example apps/worker/.env
 cp apps/dashboard/.env.example apps/dashboard/.env
@@ -201,7 +201,7 @@ The API also accepts a JSON string containing a syslog, Linux auth, Nginx access
 ```bash
 curl --request POST http://localhost:4000/api/logs \
   --header 'content-type: application/json' \
-  --header 'x-api-key: local-development-key' \
+  --header "x-api-key: $INGEST_API_KEY" \
   --header 'x-request-id: identity-api-20260722-000001' \
   --data '{
     "timestamp":"2026-07-22T09:30:00.000Z",

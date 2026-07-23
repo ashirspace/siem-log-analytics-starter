@@ -91,10 +91,6 @@ negative, and several boundary cases) with no database dependency —
 
 Threshold and correlation rules (13 rules) query Postgres directly and are **not** covered by
 `npm test` — they require a live database, same as the worker pipeline consumer in Phase 2.
-They were code-reviewed and their SQL query logic was fixed once already during construction
-(see `docs/IMPLEMENTATION_STATUS.md`'s Phase 3 entry for the http-status-code / severity-filter
-bug this caught). Live end-to-end verification against a running `lite` stack — posting events
-that should trigger a threshold rule and a correlation rule, then confirming an alert row
-appears — is recorded as **pending** in `docs/IMPLEMENTATION_STATUS.md` and will be completed
-the next time the stack is brought up, before Phase 3 is called verified in the same sense
-Phase 1-2 were.
+Use `scripts/replay-regression.ts` against an isolated test deployment when database-backed
+rule verification is needed. Do not run that suite against an environment intended to contain
+only genuine application telemetry.
