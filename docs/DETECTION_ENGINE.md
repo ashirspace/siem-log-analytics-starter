@@ -5,11 +5,11 @@
 `packages/detection-engine` exports a `DetectionEngine` that evaluates every registered `Rule`
 against one normalized `CanonicalEvent` at a time. It is invoked from
 `apps/worker/src/pipeline/enrich-and-detect.ts`, immediately after the event is stored in
-Postgres and enriched (asset/user/threat-intel lookups), so detection always runs against
+MySQL and enriched (asset/user/threat-intel lookups), so detection always runs against
 durable data — never against an in-memory buffer.
 
 ```text
-Postgres event stored
+MySQL event stored
   -> enrichment (asset, user, GeoIP, threat intel)
   -> base risk score computed and written back onto the event
   -> DetectionEngine.evaluate(event, context)
@@ -18,7 +18,7 @@ Postgres event stored
          if detection and not correlation.isSuppressed(dedupeKey):
            correlation.recordFire(dedupeKey, suppressionWindow)
            record "precursor" markers (ip/host/user) for correlation rules to consume
-           -> alert created in Postgres, alert_events linked, siem.alerts.created published
+           -> alert created in MySQL, alert_events linked, siem.alerts.created published
 ```
 
 ## Rule types
@@ -31,7 +31,7 @@ Postgres event stored
   actually stored, and survives a worker restart automatically since it isn't cached anywhere.
   Example: `AUTH-BRUTE-FORCE-001`.
 - **Correlation** (`ruleType: 'correlation'`): reads short-lived "precursor" state written by
-  an earlier rule firing (`packages/correlation`, Postgres-backed, survives restarts) to detect
+  an earlier rule firing (`packages/correlation`, MySQL-backed, survives restarts) to detect
   multi-stage sequences. Example: `AUTH-SUCCESS-AFTER-FAILURES-001` fires when a successful
   login follows a recent `AUTH-BRUTE-FORCE-001` detection for the same actor.
 - **Sigma** (`ruleType: 'sigma'`): YAML rules under `rules/sigma/`, loaded and compiled into the
@@ -89,7 +89,7 @@ Pattern and enrichment-context rules (18 rules) have full unit test coverage (po
 negative, and several boundary cases) with no database dependency —
 `packages/detection-engine/src/__tests__/pattern-rules.test.ts` and `enrichment-rules.test.ts`.
 
-Threshold and correlation rules (13 rules) query Postgres directly and are **not** covered by
+Threshold and correlation rules (13 rules) query MySQL directly and are **not** covered by
 `npm test` — they require a live database, same as the worker pipeline consumer in Phase 2.
 Use `scripts/replay-regression.ts` against an isolated test deployment when database-backed
 rule verification is needed. Do not run that suite against an environment intended to contain

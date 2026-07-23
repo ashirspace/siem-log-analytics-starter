@@ -1,64 +1,51 @@
-import { boolean, index, integer, jsonb, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { randomUUID } from 'node:crypto';
+import { boolean, datetime, index, int, json, mysqlTable, text, uniqueIndex, varchar } from 'drizzle-orm/mysql-core';
 import { severityEnum } from './enums.js';
 import { tenants } from './tenancy.js';
 
-/**
- * Not physically partitioned by timestamp yet (spec §13 says "when practical"). For the
- * lite profile's expected volume (demo/small-SOC scale) a single indexed table is simpler to
- * operate and migrate; partitioning is documented as a scale-profile follow-up in
- * docs/SCALING_PATH.md rather than built speculatively here.
- */
-export const events = pgTable(
+const idColumn = (name: string) => varchar(name, { length: 36 }).$defaultFn(() => randomUUID());
+const dateColumn = (name: string) => datetime(name, { mode: 'date', fsp: 3 });
+
+export const events = mysqlTable(
   'events',
   {
-    id: uuid('id').primaryKey().defaultRandom(),
-    tenantId: uuid('tenant_id').notNull().references(() => tenants.id),
-    fingerprint: text('fingerprint').notNull(),
-    schemaVersion: text('schema_version').notNull().default('1.0.0'),
+    id: idColumn('id').primaryKey(),
+    tenantId: varchar('tenant_id', { length: 36 }).notNull().references(() => tenants.id),
+    fingerprint: varchar('fingerprint', { length: 128 }).notNull(),
+    schemaVersion: varchar('schema_version', { length: 32 }).notNull().default('1.0.0'),
 
-    timestamp: timestamp('timestamp', { withTimezone: true }).notNull(),
-    receivedAt: timestamp('received_at', { withTimezone: true }).notNull().defaultNow(),
-    processedAt: timestamp('processed_at', { withTimezone: true }),
+    timestamp: dateColumn('timestamp').notNull(),
+    receivedAt: dateColumn('received_at').notNull().$defaultFn(() => new Date()),
+    processedAt: dateColumn('processed_at'),
 
-    source: text('source').notNull(),
-    sourceType: text('source_type').notNull(),
-    collector: text('collector'),
-    integration: text('integration'),
-
-    parserName: text('parser_name'),
-    parserVersion: text('parser_version'),
-
-    hostName: text('host_name'),
-    hostIp: text('host_ip'),
-
-    userName: text('user_name'),
-    userDomain: text('user_domain'),
-
-    sourceIp: text('source_ip'),
-    destinationIp: text('destination_ip'),
-
-    eventCategory: text('event_category'),
-    eventType: text('event_type'),
-    eventAction: text('event_action'),
-    eventOutcome: text('event_outcome'),
-    eventCode: text('event_code'),
+    source: varchar('source', { length: 255 }).notNull(),
+    sourceType: varchar('source_type', { length: 100 }).notNull(),
+    collector: varchar('collector', { length: 255 }),
+    integration: varchar('integration', { length: 255 }),
+    parserName: varchar('parser_name', { length: 255 }),
+    parserVersion: varchar('parser_version', { length: 64 }),
+    hostName: varchar('host_name', { length: 255 }),
+    hostIp: varchar('host_ip', { length: 45 }),
+    userName: varchar('user_name', { length: 255 }),
+    userDomain: varchar('user_domain', { length: 255 }),
+    sourceIp: varchar('source_ip', { length: 45 }),
+    destinationIp: varchar('destination_ip', { length: 45 }),
+    eventCategory: varchar('event_category', { length: 100 }),
+    eventType: varchar('event_type', { length: 100 }),
+    eventAction: varchar('event_action', { length: 255 }),
+    eventOutcome: varchar('event_outcome', { length: 50 }),
+    eventCode: varchar('event_code', { length: 100 }),
     severity: severityEnum('severity').notNull().default('informational'),
-    riskScore: integer('risk_score').notNull().default(0),
-
-    httpStatusCode: integer('http_status_code'),
-    httpMethod: text('http_method'),
-
+    riskScore: int('risk_score').notNull().default(0),
+    httpStatusCode: int('http_status_code'),
+    httpMethod: varchar('http_method', { length: 16 }),
     message: text('message'),
     rawMessage: text('raw_message'),
-
     redacted: boolean('redacted').notNull().default(false),
-    redactedFields: jsonb('redacted_fields').$type<string[]>().notNull().default([]),
-
+    redactedFields: json('redacted_fields').$type<string[]>().notNull().$defaultFn(() => []),
     archivePath: text('archive_path'),
-
-    document: jsonb('document').notNull(),
-
-    tags: jsonb('tags').$type<string[]>().notNull().default([])
+    document: json('document').notNull(),
+    tags: json('tags').$type<string[]>().notNull().$defaultFn(() => [])
   },
   (table) => ({
     tenantTimestampIdx: index('events_tenant_timestamp_idx').on(table.tenantId, table.timestamp),
@@ -73,12 +60,12 @@ export const events = pgTable(
   })
 );
 
-export const deadLetterEvents = pgTable('dead_letter_events', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  tenantId: uuid('tenant_id').notNull().references(() => tenants.id),
-  stage: text('stage').notNull(),
+export const deadLetterEvents = mysqlTable('dead_letter_events', {
+  id: idColumn('id').primaryKey(),
+  tenantId: varchar('tenant_id', { length: 36 }).notNull().references(() => tenants.id),
+  stage: varchar('stage', { length: 100 }).notNull(),
   reason: text('reason').notNull(),
-  payload: jsonb('payload').notNull(),
-  deliveryAttempts: integer('delivery_attempts').notNull().default(1),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
+  payload: json('payload').notNull(),
+  deliveryAttempts: int('delivery_attempts').notNull().default(1),
+  createdAt: dateColumn('created_at').notNull().$defaultFn(() => new Date())
 });

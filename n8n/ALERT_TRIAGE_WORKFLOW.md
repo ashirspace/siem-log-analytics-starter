@@ -23,7 +23,7 @@ Webhook (SIEM Alert)
                  Critical -> Send Email / Slack / PagerDuty
                  High     -> Send Email / Teams
        False -> Set (Record Only)
-  -> Postgres (Write Audit Record)
+  -> MySQL (Write Audit Record)
   -> Respond to Webhook
 ```
 
@@ -169,22 +169,22 @@ Example Slack JSON body:
 }
 ```
 
-## 7. Postgres — `Write Alert Audit`
+## 7. MySQL — `Write Alert Audit`
 
 Create the table once:
 
 ```sql
 CREATE TABLE IF NOT EXISTS alert_audit (
-  id BIGSERIAL PRIMARY KEY,
-  alert_id TEXT NOT NULL,
-  rule_id TEXT NOT NULL,
-  priority TEXT NOT NULL,
-  risk_score INTEGER,
-  source_ip INET,
-  host TEXT,
-  user_name TEXT,
-  action_taken TEXT,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  alert_id VARCHAR(36) NOT NULL,
+  rule_id VARCHAR(255) NOT NULL,
+  priority VARCHAR(32) NOT NULL,
+  risk_score INT,
+  source_ip VARCHAR(45),
+  host VARCHAR(255),
+  user_name VARCHAR(255),
+  action_taken VARCHAR(100),
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
 );
 ```
 
@@ -194,7 +194,7 @@ Insert query:
 INSERT INTO alert_audit
 (alert_id, rule_id, priority, risk_score, source_ip, host, user_name, action_taken)
 VALUES
-($1, $2, $3, $4, NULLIF($5, '')::inet, $6, $7, $8);
+(?, ?, ?, ?, NULLIF(?, ''), ?, ?, ?);
 ```
 
 Query parameters:

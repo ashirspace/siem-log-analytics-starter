@@ -31,7 +31,7 @@ const commentSchema = z.object({ body: z.string().min(1).max(4000) });
 const feedbackSchema = z.object({ feedbackType: z.enum(FEEDBACK_TYPES), reason: z.string().max(2000).optional() });
 
 /**
- * Real, Postgres-backed alert workflow endpoints (spec §17/§19), mounted under `/api/v2/alerts`
+ * Real, MySQL-backed alert workflow endpoints (spec §17/§19), mounted under `/api/v2/alerts`
  * so they don't collide with the original in-memory `/api/alerts` the current dashboard still
  * reads (Phase 5 cuts the dashboard over and retires the v1 path).
  */
@@ -97,11 +97,14 @@ export function registerAlertRoutes(app: express.Express, config: AlertRoutesCon
         .where(and(eq(schema.alerts.tenantId, req.user!.tenantId), inArray(schema.alerts.id, ids)));
       if (before.length === 0) return res.json({ updated: 0, alerts: [] });
 
-      const updatedRows = await config.db
+      await config.db
         .update(schema.alerts)
         .set({ status, updatedAt: new Date() })
-        .where(and(eq(schema.alerts.tenantId, req.user!.tenantId), inArray(schema.alerts.id, ids)))
-        .returning();
+        .where(and(eq(schema.alerts.tenantId, req.user!.tenantId), inArray(schema.alerts.id, ids)));
+      const updatedRows = await config.db
+        .select()
+        .from(schema.alerts)
+        .where(and(eq(schema.alerts.tenantId, req.user!.tenantId), inArray(schema.alerts.id, ids)));
 
       await Promise.all(
         before.map((alert) =>
@@ -140,11 +143,12 @@ export function registerAlertRoutes(app: express.Express, config: AlertRoutesCon
       const [alert] = await config.db.select().from(schema.alerts).where(eq(schema.alerts.id, String(req.params.id)));
       if (!alert) return res.status(404).json({ error: 'Alert not found' });
 
-      const [updated] = await config.db
+      await config.db
         .update(schema.alerts)
         .set({ status, updatedAt: new Date() })
-        .where(eq(schema.alerts.id, alert.id))
-        .returning();
+        .where(eq(schema.alerts.id, alert.id));
+      const [updated] = await config.db.select().from(schema.alerts).where(eq(schema.alerts.id, alert.id));
+      if (!updated) return res.status(500).json({ error: 'Failed to reload updated alert' });
 
       await config.db.insert(schema.alertStatusHistory).values({
         alertId: alert.id,
@@ -177,11 +181,12 @@ export function registerAlertRoutes(app: express.Express, config: AlertRoutesCon
       const [alert] = await config.db.select().from(schema.alerts).where(eq(schema.alerts.id, String(req.params.id)));
       if (!alert) return res.status(404).json({ error: 'Alert not found' });
 
-      const [updated] = await config.db
+      await config.db
         .update(schema.alerts)
         .set({ assigneeId, updatedAt: new Date() })
-        .where(eq(schema.alerts.id, alert.id))
-        .returning();
+        .where(eq(schema.alerts.id, alert.id));
+      const [updated] = await config.db.select().from(schema.alerts).where(eq(schema.alerts.id, alert.id));
+      if (!updated) return res.status(500).json({ error: 'Failed to reload updated alert' });
 
       await recordAudit(config.db, {
         tenantId: req.user!.tenantId,
@@ -206,10 +211,11 @@ export function registerAlertRoutes(app: express.Express, config: AlertRoutesCon
       const [alert] = await config.db.select().from(schema.alerts).where(eq(schema.alerts.id, String(req.params.id)));
       if (!alert) return res.status(404).json({ error: 'Alert not found' });
 
-      const [comment] = await config.db
+      const [commentId] = await config.db
         .insert(schema.alertComments)
         .values({ alertId: alert.id, authorId: req.user!.sub, body })
-        .returning();
+        .$returningId();
+      const [comment] = await config.db.select().from(schema.alertComments).where(eq(schema.alertComments.id, commentId.id));
 
       await recordAudit(config.db, {
         tenantId: req.user!.tenantId,
@@ -231,15 +237,16 @@ export function registerAlertRoutes(app: express.Express, config: AlertRoutesCon
       const [alert] = await config.db.select().from(schema.alerts).where(eq(schema.alerts.id, String(req.params.id)));
       if (!alert) return res.status(404).json({ error: 'Alert not found' });
 
-      const [feedbackRow] = await config.db
+      const [feedbackId] = await config.db
         .insert(schema.feedback)
         .values({ alertId: alert.id, ruleId: alert.ruleId, analystId: req.user!.sub, feedbackType, reason })
-        .returning();
+        .$returningId();
+      const [feedbackRow] = await config.db.select().from(schema.feedback).where(eq(schema.feedback.id, feedbackId.id));
 
       const suggestion = suggestTuning(feedbackType);
       let recommendation = null;
       if (suggestion) {
-        [recommendation] = await config.db
+        const [recommendationId] = await config.db
           .insert(schema.tuningRecommendations)
           .values({
             ruleId: alert.ruleId,
@@ -247,7 +254,11 @@ export function registerAlertRoutes(app: express.Express, config: AlertRoutesCon
             rationale: suggestion.rationale,
             status: 'pending'
           })
-          .returning();
+          .$returningId();
+        [recommendation] = await config.db
+          .select()
+          .from(schema.tuningRecommendations)
+          .where(eq(schema.tuningRecommendations.id, recommendationId.id));
       }
 
       await recordAudit(config.db, {

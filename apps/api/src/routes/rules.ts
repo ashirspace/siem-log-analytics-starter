@@ -15,7 +15,7 @@ const SEVERITIES = ['informational', 'low', 'medium', 'high', 'critical'] as con
 /**
  * The editable subset (spec §17 "rule changes require approval"): enabled/severity/confidence/
  * suppressionWindowSeconds are the tunable knobs the worker's DetectionEngine actually reads
- * live from Postgres (see packages/detection-engine's RuleOverride + apps/worker's
+ * live from MySQL (see packages/detection-engine's RuleOverride + apps/worker's
  * refreshRuleOverrides) — editing them here has a real effect on detection within ~30s, not
  * just on what this page displays. The rule's actual match logic (pattern/threshold/correlation
  * predicate) stays code-defined; this deliberately does not pretend to be a full rule-authoring
@@ -87,7 +87,7 @@ export function registerRuleRoutes(app: express.Express, config: RuleRoutesConfi
       const [rule] = await config.db.select().from(schema.rules).where(eq(schema.rules.id, String(req.params.id)));
       if (!rule) return res.status(404).json({ error: 'Rule not found' });
 
-      const [versionRow] = await config.db
+      const [versionId] = await config.db
         .insert(schema.ruleVersions)
         .values({
           ruleId: rule.id,
@@ -95,7 +95,8 @@ export function registerRuleRoutes(app: express.Express, config: RuleRoutesConfi
           definition: { changes, proposedBy: req.user!.sub },
           status: 'pending'
         })
-        .returning();
+        .$returningId();
+      const [versionRow] = await config.db.select().from(schema.ruleVersions).where(eq(schema.ruleVersions.id, versionId.id));
 
       await recordAudit(config.db, {
         tenantId: req.user!.tenantId,
@@ -119,11 +120,12 @@ export function registerRuleRoutes(app: express.Express, config: RuleRoutesConfi
       if (!version) return res.status(404).json({ error: 'Rule version not found' });
       if (version.status !== 'pending') return res.status(409).json({ error: `This version is already ${version.status}` });
 
-      const [updatedVersion] = await config.db
+      await config.db
         .update(schema.ruleVersions)
         .set({ status, approvedBy: req.user!.sub })
-        .where(eq(schema.ruleVersions.id, version.id))
-        .returning();
+        .where(eq(schema.ruleVersions.id, version.id));
+      const [updatedVersion] = await config.db.select().from(schema.ruleVersions).where(eq(schema.ruleVersions.id, version.id));
+      if (!updatedVersion) return res.status(500).json({ error: 'Failed to reload updated rule version' });
 
       if (status === 'approved') {
         const definition = version.definition as { changes: Record<string, unknown> };

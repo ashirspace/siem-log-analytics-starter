@@ -28,5 +28,5 @@ flowchart LR
 | Detection engine | Thresholds, correlation, Sigma rules, anomaly scoring, suppression, and alert creation. |
 | Node backend | Authentication, RBAC, alert/case APIs, report APIs, WebSocket stream, and integration boundaries. |
 | React frontend | SOC overview, live event explorer, alert queue, investigation timeline, reports, sources, rules, and administration. |
-| PostgreSQL | Users, roles, rules, alerts/cases metadata, comments, workflow state, and audit records. |
+| MySQL | Events, users, roles, rules, alerts/cases metadata, comments, workflow state, and audit records. |
 | n8n | Notifications, approvals, ticket creation, report scheduling, enrichment calls, and controlled response actions. |

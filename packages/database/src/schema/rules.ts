@@ -1,56 +1,60 @@
-import { boolean, integer, jsonb, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { randomUUID } from 'node:crypto';
+import { boolean, datetime, int, json, mysqlTable, text, varchar } from 'drizzle-orm/mysql-core';
 import { ruleTypeEnum, severityEnum } from './enums.js';
 import { tenants } from './tenancy.js';
 
-export const rules = pgTable('rules', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  tenantId: uuid('tenant_id').notNull().references(() => tenants.id),
-  ruleKey: text('rule_key').notNull(),
-  name: text('name').notNull(),
+const idColumn = (name: string) => varchar(name, { length: 36 }).$defaultFn(() => randomUUID());
+const dateColumn = (name: string) => datetime(name, { mode: 'date', fsp: 3 });
+
+export const rules = mysqlTable('rules', {
+  id: idColumn('id').primaryKey(),
+  tenantId: varchar('tenant_id', { length: 36 }).notNull().references(() => tenants.id),
+  ruleKey: varchar('rule_key', { length: 255 }).notNull(),
+  name: varchar('name', { length: 255 }).notNull(),
   description: text('description').notNull(),
   ruleType: ruleTypeEnum('rule_type').notNull(),
   severity: severityEnum('severity').notNull(),
-  confidence: integer('confidence').notNull().default(50),
+  confidence: int('confidence').notNull().default(50),
   enabled: boolean('enabled').notNull().default(true),
-  currentVersion: integer('current_version').notNull().default(1),
-  mitreTactics: jsonb('mitre_tactics').$type<string[]>().notNull().default([]),
-  mitreTechniques: jsonb('mitre_techniques').$type<string[]>().notNull().default([]),
-  requiredDataSources: jsonb('required_data_sources').$type<string[]>().notNull().default([]),
-  groupingFields: jsonb('grouping_fields').$type<string[]>().notNull().default([]),
-  timeWindowSeconds: integer('time_window_seconds'),
-  suppressionWindowSeconds: integer('suppression_window_seconds').notNull().default(120),
+  currentVersion: int('current_version').notNull().default(1),
+  mitreTactics: json('mitre_tactics').$type<string[]>().notNull().$defaultFn(() => []),
+  mitreTechniques: json('mitre_techniques').$type<string[]>().notNull().$defaultFn(() => []),
+  requiredDataSources: json('required_data_sources').$type<string[]>().notNull().$defaultFn(() => []),
+  groupingFields: json('grouping_fields').$type<string[]>().notNull().$defaultFn(() => []),
+  timeWindowSeconds: int('time_window_seconds'),
+  suppressionWindowSeconds: int('suppression_window_seconds').notNull().default(120),
   falsePositiveGuidance: text('false_positive_guidance'),
   recommendedAction: text('recommended_action'),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow()
+  createdAt: dateColumn('created_at').notNull().$defaultFn(() => new Date()),
+  updatedAt: dateColumn('updated_at').notNull().$defaultFn(() => new Date())
 });
 
-export const ruleVersions = pgTable('rule_versions', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  ruleId: uuid('rule_id').notNull().references(() => rules.id),
-  version: integer('version').notNull(),
-  definition: jsonb('definition').notNull(),
-  approvedBy: uuid('approved_by'),
-  status: text('status').notNull().default('pending'),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
+export const ruleVersions = mysqlTable('rule_versions', {
+  id: idColumn('id').primaryKey(),
+  ruleId: varchar('rule_id', { length: 36 }).notNull().references(() => rules.id),
+  version: int('version').notNull(),
+  definition: json('definition').notNull(),
+  approvedBy: varchar('approved_by', { length: 36 }),
+  status: varchar('status', { length: 50 }).notNull().default('pending'),
+  createdAt: dateColumn('created_at').notNull().$defaultFn(() => new Date())
 });
 
-export const suppressionRules = pgTable('suppression_rules', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  tenantId: uuid('tenant_id').notNull().references(() => tenants.id),
-  ruleId: uuid('rule_id').references(() => rules.id),
-  matchField: text('match_field').notNull(),
-  matchValue: text('match_value').notNull(),
+export const suppressionRules = mysqlTable('suppression_rules', {
+  id: idColumn('id').primaryKey(),
+  tenantId: varchar('tenant_id', { length: 36 }).notNull().references(() => tenants.id),
+  ruleId: varchar('rule_id', { length: 36 }).references(() => rules.id),
+  matchField: varchar('match_field', { length: 255 }).notNull(),
+  matchValue: varchar('match_value', { length: 500 }).notNull(),
   reason: text('reason'),
-  expiresAt: timestamp('expires_at', { withTimezone: true }),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
+  expiresAt: dateColumn('expires_at'),
+  createdAt: dateColumn('created_at').notNull().$defaultFn(() => new Date())
 });
 
-export const allowlists = pgTable('allowlists', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  tenantId: uuid('tenant_id').notNull().references(() => tenants.id),
-  kind: text('kind').notNull(),
-  value: text('value').notNull(),
+export const allowlists = mysqlTable('allowlists', {
+  id: idColumn('id').primaryKey(),
+  tenantId: varchar('tenant_id', { length: 36 }).notNull().references(() => tenants.id),
+  kind: varchar('kind', { length: 100 }).notNull(),
+  value: varchar('value', { length: 500 }).notNull(),
   reason: text('reason'),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
+  createdAt: dateColumn('created_at').notNull().$defaultFn(() => new Date())
 });

@@ -10,7 +10,7 @@ export interface HealthDeps {
 
 /**
  * `/api/system/health` is a liveness check (process up, does not touch dependencies).
- * `/api/system/readiness` actually queries Postgres and checks the NATS connection, so an
+ * `/api/system/readiness` actually queries MySQL and checks the NATS connection, so an
  * orchestrator/Compose healthcheck can tell "process running" apart from "can actually serve
  * ingestion" — the previous demo API only ever reported in-memory array lengths.
  */
@@ -25,9 +25,9 @@ export function registerHealthRoutes(app: express.Express, deps: HealthDeps): vo
 
     try {
       await deps.db.execute(sql`select 1`);
-      checks.postgres = 'ok';
+      checks.mysql = 'ok';
     } catch {
-      checks.postgres = 'error';
+      checks.mysql = 'error';
       ready = false;
     }
 

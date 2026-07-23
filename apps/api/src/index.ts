@@ -12,7 +12,7 @@ import express from 'express';
 import { Server } from 'socket.io';
 import { z } from 'zod';
 import { registerHealthRoutes } from './health.js';
-import { buildReportFromPostgres } from './report.js';
+import { buildReportFromMySql } from './report.js';
 import { registerAuthRoutes } from './auth/routes.js';
 import { registerAlertRoutes } from './routes/alerts.js';
 import { registerIncidentRoutes } from './routes/incidents.js';
@@ -122,7 +122,7 @@ app.get('/api/reports/summary', async (request, response, next) => {
   try {
     const hours = Math.min(Math.max(Number(request.query.hours ?? 24), 1), 24 * 30);
     const tenantId = await resolveDefaultTenantUuid(db);
-    response.json(await buildReportFromPostgres(db, tenantId, hours));
+    response.json(await buildReportFromMySql(db, tenantId, hours));
   } catch (error) {
     next(error);
   }
@@ -132,7 +132,7 @@ app.post('/api/reports/generate', async (request, response, next) => {
   try {
     const hours = Math.min(Math.max(Number(request.body?.hours ?? 24), 1), 24 * 30);
     const tenantId = await resolveDefaultTenantUuid(db);
-    response.json(await buildReportFromPostgres(db, tenantId, hours));
+    response.json(await buildReportFromMySql(db, tenantId, hours));
   } catch (error) {
     next(error);
   }

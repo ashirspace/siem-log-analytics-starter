@@ -62,7 +62,7 @@ type DeepPartialEvent = Partial<Omit<CanonicalEvent, 'host' | 'user' | 'network'
   dbId?: string;
 };
 
-/** A DetectionContext with no real Postgres/correlation behind it, for rules that never touch
+/** A DetectionContext with no real MySQL/correlation behind it, for rules that never touch
  * `context.db`/`context.correlation` (pattern and enrichment-only rules). */
 export function buildContext(overrides: Partial<DetectionContext['enrichment']> = {}): DetectionContext {
   return {

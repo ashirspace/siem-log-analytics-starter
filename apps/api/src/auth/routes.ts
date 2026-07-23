@@ -63,13 +63,13 @@ export function registerAuthRoutes(app: express.Express, config: AuthRoutesConfi
         const lockedUntil = attempts >= maxFailedAttempts ? new Date(Date.now() + lockoutMinutes * 60_000) : null;
         await config.db
           .update(schema.users)
-          .set({ failedLoginAttempts: String(attempts), lockedUntil })
+          .set({ failedLoginAttempts: attempts, lockedUntil })
           .where(eq(schema.users.id, user.id));
         authFailuresTotal.inc();
         return res.status(401).json({ error: 'Invalid email or password' });
       }
 
-      await config.db.update(schema.users).set({ failedLoginAttempts: '0', lockedUntil: null }).where(eq(schema.users.id, user.id));
+      await config.db.update(schema.users).set({ failedLoginAttempts: 0, lockedUntil: null }).where(eq(schema.users.id, user.id));
 
       const accessToken = signAccessToken(
         { sub: user.id, tenantId: user.tenantId, role: user.role, email: user.email },

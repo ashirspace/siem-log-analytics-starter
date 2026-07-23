@@ -32,21 +32,22 @@ jobs:
   detection-regression:
     runs-on: ubuntu-latest
     services:
-      postgres:
-        image: postgres:16-alpine
+      mysql:
+        image: mysql:8.4
         env:
-          POSTGRES_USER: siem
-          POSTGRES_PASSWORD: siem
-          POSTGRES_DB: siem
+          MYSQL_DATABASE: siem
+          MYSQL_USER: siem
+          MYSQL_PASSWORD: siem
+          MYSQL_ROOT_PASSWORD: siem-root
         ports:
-          - 5432:5432
+          - 3306:3306
         options: >-
-          --health-cmd "pg_isready -U siem"
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -u root -psiem-root --silent"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
     env:
-      DATABASE_URL: postgres://siem:siem@localhost:5432/siem
+      DATABASE_URL: mysql://siem:siem@localhost:3306/siem
       NATS_URL: nats://localhost:4222
       JWT_ACCESS_SECRET: ci-only-access-secret-not-for-real-use-0000
       JWT_REFRESH_SECRET: ci-only-refresh-secret-not-for-real-use-0000

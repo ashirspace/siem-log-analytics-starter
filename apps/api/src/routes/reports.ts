@@ -26,7 +26,7 @@ const incidentReportSchema = z.object({ format: z.enum(['html', 'pdf']).default(
 const EXTENSION_BY_FORMAT = { html: 'html', csv: 'csv', json: 'json', pdf: 'pdf' } as const;
 const CONTENT_TYPE_BY_FORMAT = { html: 'text/html', csv: 'text/csv', json: 'application/json', pdf: 'application/pdf' } as const;
 
-/** Real, Postgres-backed reporting endpoints (spec §23). Reports are rendered to disk under
+/** Real, MySQL-backed reporting endpoints (spec §23). Reports are rendered to disk under
  * REPORTS_PATH and a `reports` row persists the metadata so they can be listed and
  * re-downloaded later, not just generated once and discarded. */
 export function registerReportRoutes(app: express.Express, config: ReportRoutesConfig): void {
@@ -61,7 +61,7 @@ export function registerReportRoutes(app: express.Express, config: ReportRoutesC
       const filePath = path.join(config.reportsPath, fileName);
       fs.writeFileSync(filePath, content);
 
-      const [reportRow] = await config.db
+      const [reportId] = await config.db
         .insert(schema.reports)
         .values({
           tenantId: req.user!.tenantId,
@@ -71,7 +71,8 @@ export function registerReportRoutes(app: express.Express, config: ReportRoutesC
           filePath,
           generatedBy: req.user!.sub
         })
-        .returning();
+        .$returningId();
+      const [reportRow] = await config.db.select().from(schema.reports).where(eq(schema.reports.id, reportId.id));
 
       res.status(201).json({ ...reportRow, data: report });
     } catch (error) {
@@ -117,7 +118,7 @@ export function registerReportRoutes(app: express.Express, config: ReportRoutesC
       const filePath = path.join(config.reportsPath, fileName);
       fs.writeFileSync(filePath, content);
 
-      const [reportRow] = await config.db
+      const [reportId] = await config.db
         .insert(schema.reports)
         .values({
           tenantId: report.incident.tenantId,
@@ -127,7 +128,8 @@ export function registerReportRoutes(app: express.Express, config: ReportRoutesC
           filePath,
           generatedBy: req.user!.sub
         })
-        .returning();
+        .$returningId();
+      const [reportRow] = await config.db.select().from(schema.reports).where(eq(schema.reports.id, reportId.id));
 
       res.status(201).json({ ...reportRow, data: report });
     } catch (error) {

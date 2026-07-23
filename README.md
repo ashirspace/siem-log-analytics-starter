@@ -7,7 +7,7 @@ HTTP + API key
   → durable NATS ingestion
   → configurable parsing and canonical normalization
   → declarative detection and risk scoring
-  → PostgreSQL alerts
+  → MySQL event and alert storage
   → Socket.IO dashboard + signed n8n webhook
 ```
 
@@ -24,18 +24,18 @@ Pipeline behavior is external to the implementation:
 | Canonical severity and outcome mappings | [`config/normalization.json`](config/normalization.json) |
 | Detection predicates, thresholds, metadata, and templates | [`config/detection-rules.json`](config/detection-rules.json) |
 | Risk weights, alert thresholds, and classification behavior | [`config/risk-scoring.json`](config/risk-scoring.json) |
-| Live enabled/severity/confidence/suppression overrides | PostgreSQL `rules` table |
+| Live enabled/severity/confidence/suppression overrides | MySQL `rules` table |
 
 Configuration files are validated with Zod when the worker starts. Invalid files, duplicate rule IDs, unknown parser names, invalid regular expressions, or an unsafe production environment stop startup with a clear error. File changes require a worker restart; approved database overrides refresh on `RULE_OVERRIDES_REFRESH_MS` without a restart.
 
 ## Dependencies
 
 - Docker Desktop with Docker Compose, or Node.js 22+ and npm
-- PostgreSQL 16
+- MySQL 8.4
 - NATS 2.10 with JetStream
 - n8n only when automation delivery is enabled
 
-The dashboard, API, worker, PostgreSQL, and NATS are included in the Compose `lite` profile.
+The dashboard, API, worker, MySQL, and NATS are included in the Compose `lite` profile. MySQL is exposed on host port `3308` by default so it can coexist with another local MySQL server; services inside Compose use port `3306`. `DATABASE_URL` is for commands run on the host, while `DATABASE_INTERNAL_URL` uses the Compose service hostname `mysql`. URL-encode special characters in database passwords inside both URLs.
 
 ## Run locally with Docker
 
@@ -75,14 +75,14 @@ The dashboard, API, worker, PostgreSQL, and NATS are included in the Compose `li
 
 The ingest key is the unique value you placed in `INGEST_API_KEY`. Keep it server-side.
 
-Stop the stack with `docker compose --profile lite down`. Add `-v` only when you intentionally want to delete PostgreSQL, NATS, and archive volumes.
+Stop the stack with `docker compose --profile lite down`. Add `-v` only when you intentionally want to delete MySQL, NATS, and archive volumes.
 
 ## Run locally without application containers
 
 Start only the infrastructure:
 
 ```bash
-docker compose --profile lite up -d postgres nats
+docker compose --profile lite up -d mysql nats
 npm ci
 DATABASE_URL="$DATABASE_URL" npm run db:migrate
 npm run db:seed
@@ -107,9 +107,13 @@ Create a deployment environment from [`.env.example`](.env.example). At minimum,
 
 ```dotenv
 NODE_ENV=production
-POSTGRES_USER=sentinel
-POSTGRES_PASSWORD=CHANGE_ME_LONG_RANDOM_DATABASE_PASSWORD
-POSTGRES_DB=sentinel_flow
+MYSQL_USER=sentinel
+MYSQL_PASSWORD=CHANGE_ME_LONG_RANDOM_DATABASE_PASSWORD
+MYSQL_ROOT_PASSWORD=CHANGE_ME_DIFFERENT_LONG_RANDOM_ROOT_PASSWORD
+MYSQL_DATABASE=sentinel_flow
+MYSQL_PORT=3308
+DATABASE_URL=mysql://sentinel:CHANGE_ME_URL_ENCODED_DATABASE_PASSWORD@127.0.0.1:3308/sentinel_flow
+DATABASE_INTERNAL_URL=mysql://sentinel:CHANGE_ME_URL_ENCODED_DATABASE_PASSWORD@mysql:3306/sentinel_flow
 JWT_ACCESS_SECRET=CHANGE_ME_WITH_AT_LEAST_32_RANDOM_CHARACTERS
 JWT_REFRESH_SECRET=CHANGE_ME_WITH_ANOTHER_32_RANDOM_CHARACTERS
 INGEST_API_KEY=CHANGE_ME_WITH_A_RANDOM_INGEST_KEY
@@ -119,7 +123,7 @@ SEED_ADMIN_PASSWORD=CHANGE_ME_WITH_A_STRONG_ADMIN_PASSWORD
 CORS_ORIGINS=https://sentinel.example.com
 ```
 
-Deploy behind a TLS reverse proxy or load balancer. Keep PostgreSQL and NATS on private networks, persist their data volumes, enable backups, and provide NATS credentials for deployments whose network boundary is not fully trusted. Build immutable images and mount reviewed configuration files read-only, as the Compose worker does.
+Deploy behind a TLS reverse proxy or load balancer. Keep MySQL and NATS on private networks, persist their data volumes, enable automated MySQL backups, and provide NATS credentials for deployments whose network boundary is not fully trusted. Build immutable images and mount reviewed configuration files read-only, as the Compose worker does. The company website should send logs through the authenticated HTTP endpoint; it does not need direct database access.
 
 Run the migration as a one-shot release step, bootstrap the tenant once, and then start the services:
 
@@ -439,7 +443,7 @@ Example alert payload:
 }
 ```
 
-Socket delivery is real-time and ephemeral; PostgreSQL remains the source of truth for reconnecting clients.
+Socket delivery is real-time and ephemeral; MySQL remains the source of truth for reconnecting clients.
 
 ## n8n automation
 
@@ -484,7 +488,7 @@ npm test
 docker compose config
 ```
 
-For an end-to-end check, send five failed-authentication events with distinct timestamps/request IDs from one source IP within five minutes. The fifth event should produce a critical alert in PostgreSQL, the dashboard, Socket.IO, and n8n when enabled.
+For an end-to-end check, send five failed-authentication events with distinct timestamps/request IDs from one source IP within five minutes. The fifth event should produce a critical alert in MySQL, the dashboard, Socket.IO, and n8n when enabled.
 
 ## Relevant structure
 
@@ -496,6 +500,6 @@ packages/parsers/            Built-in and configurable parsers
 packages/normalization/      Configurable canonical mapping
 packages/detection-engine/   Declarative rules and risk scoring
 packages/broker/             NATS JetStream durability and retry
-packages/database/           PostgreSQL schema, migrations, bootstrap
+packages/database/           MySQL schema, migrations, bootstrap
 config/                      Runtime parser, normalization, rule, and risk files
 ```

@@ -5,7 +5,7 @@ const cache = new Map<string, string>();
 
 /**
  * Canonical events carry a logical tenant name (e.g. "default", matching spec §7's example
- * JSON), but Postgres foreign keys need the tenant's UUID. This resolves and caches that
+ * JSON), but MySQL foreign keys need the tenant's UUID. This resolves and caches that
  * mapping so the hot ingestion path doesn't hit the tenants table on every event.
  */
 export async function resolveTenantUuid(db: Database, logicalName: string): Promise<string> {

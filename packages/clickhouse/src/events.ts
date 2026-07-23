@@ -18,7 +18,7 @@ export interface ClickHouseEventRow {
   risk_score: number;
   http_status_code: number | null;
   message: string;
-  document: string; // JSON-stringified full canonical event, mirroring Postgres's jsonb document column
+  document: string; // JSON-stringified full canonical event, mirroring MySQL's JSON document column
 }
 
 export async function insertEvent(client: ClickHouseClient, row: ClickHouseEventRow): Promise<void> {

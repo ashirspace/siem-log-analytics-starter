@@ -1,8 +1,7 @@
-import { pgEnum } from 'drizzle-orm/pg-core';
+import { mysqlEnum } from 'drizzle-orm/mysql-core';
 
-export const severityEnum = pgEnum('severity', ['informational', 'low', 'medium', 'high', 'critical']);
-
-export const alertStatusEnum = pgEnum('alert_status', [
+export const severityValues = ['informational', 'low', 'medium', 'high', 'critical'] as const;
+export const alertStatusValues = [
   'open',
   'acknowledged',
   'investigating',
@@ -11,9 +10,8 @@ export const alertStatusEnum = pgEnum('alert_status', [
   'false_positive',
   'closed',
   'reopened'
-]);
-
-export const incidentStatusEnum = pgEnum('incident_status', [
+] as const;
+export const incidentStatusValues = [
   'new',
   'triaged',
   'investigating',
@@ -21,23 +19,27 @@ export const incidentStatusEnum = pgEnum('incident_status', [
   'recovering',
   'resolved',
   'closed'
-]);
-
-export const feedbackTypeEnum = pgEnum('feedback_type', [
+] as const;
+export const feedbackTypeValues = [
   'true_positive',
   'false_positive',
   'expected_activity',
   'duplicate',
   'needs_more_data'
-]);
-
-export const roleEnum = pgEnum('role', [
+] as const;
+export const roleValues = [
   'super_admin',
   'security_admin',
   'soc_manager',
   'soc_analyst',
   'read_only',
   'integration_service'
-]);
+] as const;
+export const ruleTypeValues = ['pattern', 'threshold', 'correlation', 'sigma'] as const;
 
-export const ruleTypeEnum = pgEnum('rule_type', ['pattern', 'threshold', 'correlation', 'sigma']);
+export const severityEnum = (name: string) => mysqlEnum(name, severityValues);
+export const alertStatusEnum = (name: string) => mysqlEnum(name, alertStatusValues);
+export const incidentStatusEnum = (name: string) => mysqlEnum(name, incidentStatusValues);
+export const feedbackTypeEnum = (name: string) => mysqlEnum(name, feedbackTypeValues);
+export const roleEnum = (name: string) => mysqlEnum(name, roleValues);
+export const ruleTypeEnum = (name: string) => mysqlEnum(name, ruleTypeValues);

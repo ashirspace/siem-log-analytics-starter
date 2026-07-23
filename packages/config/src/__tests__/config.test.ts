@@ -2,7 +2,7 @@ import { describe, expect, it, beforeEach } from 'vitest';
 import { loadConfig, resetConfigCacheForTests } from '../index.js';
 
 const requiredConfig = {
-  DATABASE_URL: 'postgres://test:test@localhost:5432/test',
+  DATABASE_URL: 'mysql://test:test@localhost:3306/test',
   JWT_ACCESS_SECRET: 'test-access-secret-at-least-16',
   JWT_REFRESH_SECRET: 'test-refresh-secret-at-least-16'
 };
@@ -12,9 +12,9 @@ describe('loadConfig', () => {
 
   it('applies the documented zero-cost defaults when unset', () => {
     const config = loadConfig(requiredConfig);
-    expect(config.EVENT_STORE_PROVIDER).toBe('postgres');
+    expect(config.EVENT_STORE_PROVIDER).toBe('mysql');
     expect(config.ARCHIVE_PROVIDER).toBe('filesystem');
-    expect(config.CORRELATION_PROVIDER).toBe('postgres');
+    expect(config.CORRELATION_PROVIDER).toBe('mysql');
     expect(config.THREAT_INTEL_PROVIDER).toBe('local');
     expect(config.GEOIP_PROVIDER).toBe('none');
     expect(config.AI_PROVIDER).toBe('none');

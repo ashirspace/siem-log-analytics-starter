@@ -63,7 +63,7 @@ export function registerUserRoutes(app: express.Express, config: UserRoutesConfi
       if (existing) return res.status(409).json({ error: 'A user with this email already exists' });
 
       const passwordHash = await hashPassword(input.password);
-      const [created] = await config.db
+      const [createdId] = await config.db
         .insert(schema.users)
         .values({
           tenantId: req.user!.tenantId,
@@ -72,7 +72,8 @@ export function registerUserRoutes(app: express.Express, config: UserRoutesConfi
           role: input.role,
           displayName: input.displayName
         })
-        .returning(publicUserColumns);
+        .$returningId();
+      const [created] = await config.db.select(publicUserColumns).from(schema.users).where(eq(schema.users.id, createdId.id));
 
       await recordAudit(config.db, {
         tenantId: req.user!.tenantId,
@@ -103,11 +104,11 @@ export function registerUserRoutes(app: express.Express, config: UserRoutesConfi
         .where(and(eq(schema.users.id, targetId), eq(schema.users.tenantId, req.user!.tenantId)));
       if (!existing) return res.status(404).json({ error: 'User not found' });
 
-      const [updated] = await config.db
+      await config.db
         .update(schema.users)
         .set({ ...patch, updatedAt: new Date() })
-        .where(eq(schema.users.id, targetId))
-        .returning(publicUserColumns);
+        .where(eq(schema.users.id, targetId));
+      const [updated] = await config.db.select(publicUserColumns).from(schema.users).where(eq(schema.users.id, targetId));
 
       await recordAudit(config.db, {
         tenantId: req.user!.tenantId,

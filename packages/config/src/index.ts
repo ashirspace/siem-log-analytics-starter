@@ -15,9 +15,6 @@ export const envSchema = z.object({
   CORS_ORIGINS: z.string().default('http://localhost:5173'),
 
   DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),
-  POSTGRES_USER: z.string().default('siem'),
-  POSTGRES_PASSWORD: z.string().default('siem'),
-  POSTGRES_DB: z.string().default('siem'),
 
   NATS_URL: z.string().default('nats://localhost:4222'),
   NATS_USER: z.string().optional(),
@@ -61,11 +58,11 @@ export const envSchema = z.object({
   ENABLE_SIGMA_RULES: boolFromEnv.default('true'),
   RULE_OVERRIDES_REFRESH_MS: z.coerce.number().int().positive().default(30_000),
 
-  EVENT_STORE_PROVIDER: z.enum(['postgres', 'clickhouse']).default('postgres'),
+  EVENT_STORE_PROVIDER: z.enum(['mysql', 'clickhouse']).default('mysql'),
   EVENT_RETENTION_DAYS: z.coerce.number().int().positive().default(90),
   CLICKHOUSE_URL: z.string().optional(),
 
-  CORRELATION_PROVIDER: z.enum(['postgres', 'redis']).default('postgres'),
+  CORRELATION_PROVIDER: z.enum(['mysql', 'redis']).default('mysql'),
   REDIS_URL: z.string().optional(),
 
   GEOIP_PROVIDER: z.enum(['none', 'maxmind_local']).default('none'),
@@ -154,7 +151,7 @@ export const envSchema = z.object({
   if (config.NODE_ENV === 'production' && (config.JWT_REFRESH_SECRET.includes('dev-only') || config.JWT_REFRESH_SECRET.length < 32)) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['JWT_REFRESH_SECRET'], message: 'Production refresh secret must be a unique value of at least 32 characters' });
   }
-  if (config.NODE_ENV === 'production' && config.DATABASE_URL.includes('siem:siem@')) {
+  if (config.NODE_ENV === 'production' && /mysql:\/\/siem:siem@/i.test(config.DATABASE_URL)) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['DATABASE_URL'], message: 'Production database credentials must not use the development defaults' });
   }
   if (config.N8N_ENABLED && !config.N8N_ALERT_WEBHOOK_URL && !config.N8N_WEBHOOK_URL) {

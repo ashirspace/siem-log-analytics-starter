@@ -13,11 +13,11 @@ const canonicalToLegacySeverity: Record<string, Severity> = {
 
 /**
  * Replaces the old buildReport(events[], alerts[], hours) that summarized whatever happened to
- * still be in the in-memory arrays. Every number here is a real Postgres aggregate for the
+ * still be in the in-memory arrays. Every number here is a real MySQL aggregate for the
  * requested window, scoped to tenantId, so this report reflects the durable pipeline's actual
  * data and survives an API restart — the thing the previous version could not do.
  */
-export async function buildReportFromPostgres(db: Database, tenantId: string, windowHours = 24): Promise<ReportSummary> {
+export async function buildReportFromMySql(db: Database, tenantId: string, windowHours = 24): Promise<ReportSummary> {
   const to = new Date();
   const from = new Date(to.getTime() - windowHours * 60 * 60 * 1000);
 

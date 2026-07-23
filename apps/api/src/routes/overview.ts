@@ -10,7 +10,7 @@ export interface OverviewRoutesConfig {
 
 /**
  * A single aggregate endpoint backing the SOC Overview dashboard page — every number here is
- * computed from real Postgres data at request time (spec §21: "Do not hard-code dashboard
+ * computed from real MySQL data at request time (spec §21: "Do not hard-code dashboard
  * numbers"), not a static mock.
  */
 export function registerOverviewRoutes(app: express.Express, config: OverviewRoutesConfig): void {

@@ -11,7 +11,7 @@ function stateKey(tenantId: string, key: string): string {
 
 /**
  * Optional `scale`-profile `CorrelationProvider` (spec §16: "Add an optional Redis
- * implementation"). Same interface as `PostgresCorrelationProvider`, so the detection engine
+ * implementation"). Same interface as `MySqlCorrelationProvider`, so the detection engine
  * and worker wiring do not change at all when swapping providers — only
  * `CORRELATION_PROVIDER=redis` plus a `REDIS_URL` differ. Suppression uses `SET ... PX ...`
  * (atomic, TTL-native) instead of a manual window-end comparison, since Redis expiry does

@@ -4,7 +4,7 @@ import { API_URL, apiV2, getAccessToken } from '../lib/apiClient';
 import type { ReportSummary } from '../types';
 
 /**
- * The executive-summary view generates from the Postgres-backed endpoint. PDF export uses the
+ * The executive-summary view generates from the MySQL-backed endpoint. PDF export uses the
  * persisted /api/v2/reports/* endpoints that render and store the file server-side.
  */
 export function ReportsPage() {

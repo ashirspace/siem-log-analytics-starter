@@ -99,12 +99,22 @@ export function registerFeedbackRoutes(app: express.Express, config: FeedbackRou
   app.patch('/api/v2/tuning-recommendations/:id', auth, requirePermission('rules:approve'), async (req, res, next) => {
     try {
       const { status } = reviewSchema.parse(req.body);
-      const [updated] = await config.db
+      const recommendationId = String(req.params.id);
+      const [existing] = await config.db
+        .select()
+        .from(schema.tuningRecommendations)
+        .where(eq(schema.tuningRecommendations.id, recommendationId));
+      if (!existing) return res.status(404).json({ error: 'Tuning recommendation not found' });
+
+      await config.db
         .update(schema.tuningRecommendations)
         .set({ status, reviewedBy: req.user!.sub })
-        .where(eq(schema.tuningRecommendations.id, String(req.params.id)))
-        .returning();
-      if (!updated) return res.status(404).json({ error: 'Tuning recommendation not found' });
+        .where(eq(schema.tuningRecommendations.id, recommendationId));
+      const [updated] = await config.db
+        .select()
+        .from(schema.tuningRecommendations)
+        .where(eq(schema.tuningRecommendations.id, recommendationId));
+      if (!updated) return res.status(500).json({ error: 'Failed to reload tuning recommendation' });
 
       await recordAudit(config.db, {
         tenantId: req.user!.tenantId,

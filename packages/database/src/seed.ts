@@ -1,8 +1,11 @@
-import 'dotenv/config';
+import { fileURLToPath } from 'node:url';
 import { hashPassword } from '@siem/auth';
 import { createLogger } from '@siem/logger';
+import { config as loadEnv } from 'dotenv';
 import { eq } from 'drizzle-orm';
 import { getDb, schema } from './client.js';
+
+loadEnv({ path: fileURLToPath(new URL('../../../.env', import.meta.url)) });
 
 const logger = createLogger({ service: 'db-seed' });
 
@@ -25,9 +28,10 @@ async function main(): Promise<void> {
 
   let [tenant] = await db.select().from(schema.tenants).where(eq(schema.tenants.name, tenantName!));
   if (!tenant) {
-    const inserted = await db.insert(schema.tenants).values({ name: tenantName! }).returning();
-    tenant = inserted[0];
-    if (!tenant) throw new Error('Failed to create default tenant');
+    const [inserted] = await db.insert(schema.tenants).values({ name: tenantName! }).$returningId();
+    if (!inserted) throw new Error('Failed to create default tenant');
+    [tenant] = await db.select().from(schema.tenants).where(eq(schema.tenants.id, inserted.id));
+    if (!tenant) throw new Error('Created tenant could not be reloaded');
     logger.info({ tenantId: tenant.id }, 'Created default tenant');
   }
   if (!tenant) throw new Error('Default tenant not found and could not be created');

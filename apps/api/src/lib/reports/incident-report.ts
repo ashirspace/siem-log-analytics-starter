@@ -11,7 +11,7 @@ export interface IncidentReport {
   generatedAt: string;
 }
 
-/** Builds an incident report entirely from stored Postgres rows (spec §23 "Incident report":
+/** Builds an incident report entirely from stored MySQL rows (spec §23 "Incident report":
  * summary, timeline, evidence, linked alerts, MITRE mapping, resolution). */
 export async function buildIncidentReport(db: Database, incidentId: string): Promise<IncidentReport | null> {
   const [incident] = await db.select().from(schema.incidents).where(eq(schema.incidents.id, incidentId));

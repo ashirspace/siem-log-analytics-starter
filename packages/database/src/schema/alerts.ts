@@ -1,77 +1,81 @@
-import { integer, jsonb, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { randomUUID } from 'node:crypto';
+import { datetime, int, json, mysqlTable, text, varchar } from 'drizzle-orm/mysql-core';
 import { alertStatusEnum, feedbackTypeEnum, severityEnum } from './enums.js';
 import { rules } from './rules.js';
 import { tenants, users } from './tenancy.js';
 
-export const alerts = pgTable('alerts', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  tenantId: uuid('tenant_id').notNull().references(() => tenants.id),
-  ruleId: uuid('rule_id').notNull().references(() => rules.id),
-  ruleVersion: integer('rule_version').notNull().default(1),
-  title: text('title').notNull(),
+const idColumn = (name: string) => varchar(name, { length: 36 }).$defaultFn(() => randomUUID());
+const dateColumn = (name: string) => datetime(name, { mode: 'date', fsp: 3 });
+
+export const alerts = mysqlTable('alerts', {
+  id: idColumn('id').primaryKey(),
+  tenantId: varchar('tenant_id', { length: 36 }).notNull().references(() => tenants.id),
+  ruleId: varchar('rule_id', { length: 36 }).notNull().references(() => rules.id),
+  ruleVersion: int('rule_version').notNull().default(1),
+  title: varchar('title', { length: 500 }).notNull(),
   explanation: text('explanation').notNull(),
   severity: severityEnum('severity').notNull(),
-  confidence: integer('confidence').notNull().default(50),
-  riskScore: integer('risk_score').notNull().default(0),
+  confidence: int('confidence').notNull().default(50),
+  riskScore: int('risk_score').notNull().default(0),
   status: alertStatusEnum('status').notNull().default('open'),
-  sourceIp: text('source_ip'),
-  destinationIp: text('destination_ip'),
-  userName: text('user_name'),
-  hostName: text('host_name'),
-  firstSeen: timestamp('first_seen', { withTimezone: true }).notNull(),
-  lastSeen: timestamp('last_seen', { withTimezone: true }).notNull(),
-  eventCount: integer('event_count').notNull().default(1),
-  mitreTactics: jsonb('mitre_tactics').$type<string[]>().notNull().default([]),
-  mitreTechniques: jsonb('mitre_techniques').$type<string[]>().notNull().default([]),
-  assigneeId: uuid('assignee_id').references(() => users.id),
-  tags: jsonb('tags').$type<string[]>().notNull().default([]),
-  recommendedActions: jsonb('recommended_actions').$type<string[]>().notNull().default([]),
-  dedupeKey: text('dedupe_key').notNull(),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow()
+  sourceIp: varchar('source_ip', { length: 45 }),
+  destinationIp: varchar('destination_ip', { length: 45 }),
+  userName: varchar('user_name', { length: 255 }),
+  hostName: varchar('host_name', { length: 255 }),
+  firstSeen: dateColumn('first_seen').notNull(),
+  lastSeen: dateColumn('last_seen').notNull(),
+  eventCount: int('event_count').notNull().default(1),
+  mitreTactics: json('mitre_tactics').$type<string[]>().notNull().$defaultFn(() => []),
+  mitreTechniques: json('mitre_techniques').$type<string[]>().notNull().$defaultFn(() => []),
+  assigneeId: varchar('assignee_id', { length: 36 }).references(() => users.id),
+  tags: json('tags').$type<string[]>().notNull().$defaultFn(() => []),
+  recommendedActions: json('recommended_actions').$type<string[]>().notNull().$defaultFn(() => []),
+  dedupeKey: varchar('dedupe_key', { length: 500 }).notNull(),
+  createdAt: dateColumn('created_at').notNull().$defaultFn(() => new Date()),
+  updatedAt: dateColumn('updated_at').notNull().$defaultFn(() => new Date())
 });
 
-export const alertEvents = pgTable('alert_events', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  alertId: uuid('alert_id').notNull().references(() => alerts.id),
-  eventId: uuid('event_id').notNull(),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
+export const alertEvents = mysqlTable('alert_events', {
+  id: idColumn('id').primaryKey(),
+  alertId: varchar('alert_id', { length: 36 }).notNull().references(() => alerts.id),
+  eventId: varchar('event_id', { length: 36 }).notNull(),
+  createdAt: dateColumn('created_at').notNull().$defaultFn(() => new Date())
 });
 
-export const alertStatusHistory = pgTable('alert_status_history', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  alertId: uuid('alert_id').notNull().references(() => alerts.id),
+export const alertStatusHistory = mysqlTable('alert_status_history', {
+  id: idColumn('id').primaryKey(),
+  alertId: varchar('alert_id', { length: 36 }).notNull().references(() => alerts.id),
   fromStatus: alertStatusEnum('from_status'),
   toStatus: alertStatusEnum('to_status').notNull(),
-  changedBy: uuid('changed_by').references(() => users.id),
+  changedBy: varchar('changed_by', { length: 36 }).references(() => users.id),
   reason: text('reason'),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
+  createdAt: dateColumn('created_at').notNull().$defaultFn(() => new Date())
 });
 
-export const alertComments = pgTable('alert_comments', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  alertId: uuid('alert_id').notNull().references(() => alerts.id),
-  authorId: uuid('author_id').references(() => users.id),
+export const alertComments = mysqlTable('alert_comments', {
+  id: idColumn('id').primaryKey(),
+  alertId: varchar('alert_id', { length: 36 }).notNull().references(() => alerts.id),
+  authorId: varchar('author_id', { length: 36 }).references(() => users.id),
   body: text('body').notNull(),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
+  createdAt: dateColumn('created_at').notNull().$defaultFn(() => new Date())
 });
 
-export const feedback = pgTable('feedback', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  alertId: uuid('alert_id').notNull().references(() => alerts.id),
-  ruleId: uuid('rule_id').notNull().references(() => rules.id),
-  analystId: uuid('analyst_id').references(() => users.id),
+export const feedback = mysqlTable('feedback', {
+  id: idColumn('id').primaryKey(),
+  alertId: varchar('alert_id', { length: 36 }).notNull().references(() => alerts.id),
+  ruleId: varchar('rule_id', { length: 36 }).notNull().references(() => rules.id),
+  analystId: varchar('analyst_id', { length: 36 }).references(() => users.id),
   feedbackType: feedbackTypeEnum('feedback_type').notNull(),
   reason: text('reason'),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
+  createdAt: dateColumn('created_at').notNull().$defaultFn(() => new Date())
 });
 
-export const tuningRecommendations = pgTable('tuning_recommendations', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  ruleId: uuid('rule_id').notNull().references(() => rules.id),
-  recommendationType: text('recommendation_type').notNull(),
+export const tuningRecommendations = mysqlTable('tuning_recommendations', {
+  id: idColumn('id').primaryKey(),
+  ruleId: varchar('rule_id', { length: 36 }).notNull().references(() => rules.id),
+  recommendationType: varchar('recommendation_type', { length: 100 }).notNull(),
   rationale: text('rationale').notNull(),
-  status: text('status').notNull().default('pending'),
-  reviewedBy: uuid('reviewed_by').references(() => users.id),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
+  status: varchar('status', { length: 50 }).notNull().default('pending'),
+  reviewedBy: varchar('reviewed_by', { length: 36 }).references(() => users.id),
+  createdAt: dateColumn('created_at').notNull().$defaultFn(() => new Date())
 });

@@ -1,65 +1,64 @@
-import { integer, jsonb, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { randomUUID } from 'node:crypto';
+import { datetime, int, json, mysqlTable, text, uniqueIndex, varchar } from 'drizzle-orm/mysql-core';
 import { tenants, users } from './tenancy.js';
 
-export const auditLog = pgTable('audit_log', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  tenantId: uuid('tenant_id').notNull().references(() => tenants.id),
-  actorId: uuid('actor_id').references(() => users.id),
-  actorType: text('actor_type').notNull().default('user'),
-  action: text('action').notNull(),
-  targetType: text('target_type'),
-  targetId: text('target_id'),
-  metadata: jsonb('metadata').notNull().default({}),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
+const idColumn = (name: string) => varchar(name, { length: 36 }).$defaultFn(() => randomUUID());
+const dateColumn = (name: string) => datetime(name, { mode: 'date', fsp: 3 });
+
+export const auditLog = mysqlTable('audit_log', {
+  id: idColumn('id').primaryKey(),
+  tenantId: varchar('tenant_id', { length: 36 }).notNull().references(() => tenants.id),
+  actorId: varchar('actor_id', { length: 36 }).references(() => users.id),
+  actorType: varchar('actor_type', { length: 50 }).notNull().default('user'),
+  action: varchar('action', { length: 255 }).notNull(),
+  targetType: varchar('target_type', { length: 100 }),
+  targetId: varchar('target_id', { length: 255 }),
+  metadata: json('metadata').notNull().$defaultFn(() => ({})),
+  createdAt: dateColumn('created_at').notNull().$defaultFn(() => new Date())
 });
 
-/**
- * Durable correlation state for the `postgres` CorrelationProvider (spec §16). Keyed by an
- * arbitrary grouping key (e.g. `rule:ip:user`) so threshold/sequence rules can survive a
- * worker restart instead of losing counters held only in memory.
- */
-export const correlationState = pgTable(
+export const correlationState = mysqlTable(
   'correlation_state',
   {
-    id: uuid('id').primaryKey().defaultRandom(),
-    tenantId: uuid('tenant_id').notNull().references(() => tenants.id),
-    key: text('key').notNull(),
-    windowStart: timestamp('window_start', { withTimezone: true }).notNull(),
-    windowEnd: timestamp('window_end', { withTimezone: true }).notNull(),
-    count: integer('count').notNull().default(0),
-    state: jsonb('state').notNull().default({}),
-    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow()
+    id: idColumn('id').primaryKey(),
+    tenantId: varchar('tenant_id', { length: 36 }).notNull().references(() => tenants.id),
+    key: varchar('key', { length: 500 }).notNull(),
+    windowStart: dateColumn('window_start').notNull(),
+    windowEnd: dateColumn('window_end').notNull(),
+    count: int('count').notNull().default(0),
+    state: json('state').notNull().$defaultFn(() => ({})),
+    updatedAt: dateColumn('updated_at').notNull().$defaultFn(() => new Date())
   },
   (table) => ({
     tenantKeyUnique: uniqueIndex('correlation_state_tenant_key_unique').on(table.tenantId, table.key)
   })
 );
 
-export const reports = pgTable('reports', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  tenantId: uuid('tenant_id').notNull().references(() => tenants.id),
-  reportType: text('report_type').notNull(),
-  format: text('format').notNull(),
-  windowHours: integer('window_hours').notNull(),
+export const reports = mysqlTable('reports', {
+  id: idColumn('id').primaryKey(),
+  tenantId: varchar('tenant_id', { length: 36 }).notNull().references(() => tenants.id),
+  reportType: varchar('report_type', { length: 100 }).notNull(),
+  format: varchar('format', { length: 50 }).notNull(),
+  windowHours: int('window_hours').notNull(),
   filePath: text('file_path'),
-  generatedBy: uuid('generated_by').references(() => users.id),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
+  generatedBy: varchar('generated_by', { length: 36 }).references(() => users.id),
+  createdAt: dateColumn('created_at').notNull().$defaultFn(() => new Date())
 });
 
-export const reportSchedules = pgTable('report_schedules', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  tenantId: uuid('tenant_id').notNull().references(() => tenants.id),
-  reportType: text('report_type').notNull(),
-  cronExpression: text('cron_expression').notNull(),
-  enabled: text('enabled').notNull().default('true'),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
+export const reportSchedules = mysqlTable('report_schedules', {
+  id: idColumn('id').primaryKey(),
+  tenantId: varchar('tenant_id', { length: 36 }).notNull().references(() => tenants.id),
+  reportType: varchar('report_type', { length: 100 }).notNull(),
+  cronExpression: varchar('cron_expression', { length: 255 }).notNull(),
+  enabled: varchar('enabled', { length: 10 }).notNull().default('true'),
+  createdAt: dateColumn('created_at').notNull().$defaultFn(() => new Date())
 });
 
-export const notificationChannels = pgTable('notification_channels', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  tenantId: uuid('tenant_id').notNull().references(() => tenants.id),
-  kind: text('kind').notNull(),
-  config: jsonb('config').notNull().default({}),
-  enabled: text('enabled').notNull().default('false'),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
+export const notificationChannels = mysqlTable('notification_channels', {
+  id: idColumn('id').primaryKey(),
+  tenantId: varchar('tenant_id', { length: 36 }).notNull().references(() => tenants.id),
+  kind: varchar('kind', { length: 100 }).notNull(),
+  config: json('config').notNull().$defaultFn(() => ({})),
+  enabled: varchar('enabled', { length: 10 }).notNull().default('false'),
+  createdAt: dateColumn('created_at').notNull().$defaultFn(() => new Date())
 });

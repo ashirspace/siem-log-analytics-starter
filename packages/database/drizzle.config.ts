@@ -1,5 +1,8 @@
-import 'dotenv/config';
+import { fileURLToPath } from 'node:url';
+import { config as loadEnv } from 'dotenv';
 import { defineConfig } from 'drizzle-kit';
+
+loadEnv({ path: fileURLToPath(new URL('../../.env', import.meta.url)) });
 
 if (!process.env.DATABASE_URL) {
   throw new Error('DATABASE_URL is required to use Drizzle tooling');
@@ -13,7 +16,7 @@ if (!process.env.DATABASE_URL) {
 export default defineConfig({
   schema: './dist/schema/index.js',
   out: './migrations',
-  dialect: 'postgresql',
+  dialect: 'mysql',
   dbCredentials: {
     url: process.env.DATABASE_URL
   }

@@ -133,7 +133,7 @@ export function RuleDetailPage() {
         <div style={{ padding: 18 }}>
           <p className="muted" style={{ marginBottom: 14 }}>
             Editable here: enabled, severity, confidence, suppression window, and the guidance text below — these are
-            what the detection engine actually reads live from Postgres. The rule's underlying match logic
+            what the detection engine actually reads live from MySQL. The rule's underlying match logic
             (pattern/threshold/correlation) is defined in code and isn't editable from this page.
           </p>
           {hasPendingVersion && (

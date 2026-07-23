@@ -1,5 +1,5 @@
 import type express from 'express';
-import { and, desc, eq, ilike, inArray, or } from 'drizzle-orm';
+import { and, desc, eq, inArray, like, or } from 'drizzle-orm';
 import { schema, type Database } from '@siem/database';
 import { z } from 'zod';
 import type { Server } from 'socket.io';
@@ -19,7 +19,7 @@ export interface LegacyRoutesConfig {
 }
 
 /**
- * Compatibility read routes for the dashboard. They query the durable Postgres pipeline and
+ * Compatibility read routes for the dashboard. They query the durable MySQL pipeline and
  * remain scoped to the configured default tenant because this API surface does not carry a JWT.
  */
 export function registerLegacyRoutes(app: express.Express, config: LegacyRoutesConfig): void {
@@ -38,11 +38,11 @@ export function registerLegacyRoutes(app: express.Express, config: LegacyRoutesC
         const term = `%${search}%`;
         conditions.push(
           or(
-            ilike(schema.events.message, term),
-            ilike(schema.events.source, term),
-            ilike(schema.events.hostName, term),
-            ilike(schema.events.sourceIp, term),
-            ilike(schema.events.userName, term)
+            like(schema.events.message, term),
+            like(schema.events.source, term),
+            like(schema.events.hostName, term),
+            like(schema.events.sourceIp, term),
+            like(schema.events.userName, term)
           )!
         );
       }
@@ -91,11 +91,11 @@ export function registerLegacyRoutes(app: express.Express, config: LegacyRoutesC
       const patch = bodySchema.parse(req.body);
       const id = String(req.params.id);
 
-      const [updated] = await db
+      await db
         .update(schema.alerts)
         .set({ status: legacyAlertStatusToCanonical(patch.status), updatedAt: new Date() })
-        .where(eq(schema.alerts.id, id))
-        .returning();
+        .where(eq(schema.alerts.id, id));
+      const [updated] = await db.select().from(schema.alerts).where(eq(schema.alerts.id, id));
       if (!updated) return res.status(404).json({ error: 'Alert not found' });
 
       await db.insert(schema.alertStatusHistory).values({ alertId: updated.id, toStatus: updated.status, reason: 'Updated via legacy API' });
@@ -124,7 +124,7 @@ export function registerLegacyRoutes(app: express.Express, config: LegacyRoutesC
       const [alertExists] = await db.select({ id: schema.alerts.id }).from(schema.alerts).where(eq(schema.alerts.id, input.alertId));
       if (!alertExists) return res.status(400).json({ error: 'alertId does not reference a known alert' });
 
-      const [incidentRow] = await db
+      const [incidentId] = await db
         .insert(schema.incidents)
         .values({
           tenantId,
@@ -133,7 +133,8 @@ export function registerLegacyRoutes(app: express.Express, config: LegacyRoutesC
           status: 'new',
           notes: input.notes
         })
-        .returning();
+        .$returningId();
+      const [incidentRow] = await db.select().from(schema.incidents).where(eq(schema.incidents.id, incidentId.id));
       if (!incidentRow) throw new Error('Failed to create incident');
 
       await db.insert(schema.incidentAlerts).values({ incidentId: incidentRow.id, alertId: input.alertId });

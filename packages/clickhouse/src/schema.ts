@@ -4,7 +4,7 @@ import type { ClickHouseClient } from '@clickhouse/client';
  * Optional `analytics`-profile high-volume event store (spec §13: "Add a ClickHouse
  * event-store adapter for high-volume analytics"). Columnar schema mirroring the subset of
  * `packages/database`'s `events` table that analytics queries actually need — ClickHouse is
- * not a transactional store, so alert/incident/user/rule tables stay in Postgres regardless of
+ * not a transactional store, so alert/incident/user/rule tables stay in MySQL regardless of
  * which `EVENT_STORE_PROVIDER` is active.
  */
 const CREATE_EVENTS_TABLE = `

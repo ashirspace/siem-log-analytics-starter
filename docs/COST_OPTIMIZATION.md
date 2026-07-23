@@ -4,12 +4,12 @@
 
 | Service | Required for `lite`? | Why |
 |---|---|---|
-| PostgreSQL | Yes | Event store, alerts, incidents, users, correlation state — all transactional data. |
+| MySQL | Yes | Event store, alerts, incidents, users, correlation state — all transactional data. |
 | NATS JetStream | Yes | Durable message broker for the ingest → parse → detect pipeline. |
 | Node.js API + Worker + Dashboard | Yes | The application itself. |
-| ClickHouse | No (`analytics` profile) | High-volume event analytics only; Postgres handles the lite profile's expected volume fine. |
+| ClickHouse | No (`analytics` profile) | High-volume event analytics only; MySQL handles the lite profile's expected volume fine. |
 | MinIO | No (`scale` profile) | S3-compatible archive; local filesystem is the zero-cost default. |
-| Redis | No (`scale` profile) | Faster correlation state; Postgres correlation state works for lite/small-SOC volume. |
+| Redis | No (`scale` profile) | Faster correlation state; MySQL correlation state works for lite/small-SOC volume. |
 | n8n + Mailpit | No (`automation` profile) | Orchestration/notification only — detection and alerting work without it. |
 | Prometheus + Grafana | No (`observability` profile) | `/metrics` is exposed by both apps regardless; only the scrape/visualization layer is optional. |
 | OpenSearch + Redpanda | No (`compatibility` profile) | Enterprise-migration path only; no code depends on them yet. |
@@ -17,7 +17,7 @@
 ## Why OpenSearch and Redpanda are not default
 
 Both are heavier processes (JVM + Lucene; a full Kafka-compatible broker) than this project's
-target audience — a laptop, a small SOC, a portfolio demo — needs. NATS JetStream and Postgres
+target audience — a laptop, a small SOC, a portfolio demo — needs. NATS JetStream and MySQL
 cover the same durability/query guarantees at a fraction of the memory footprint for the volume
 this project is designed for. Both remain available as `compatibility`-profile containers
 so a migration path exists without redesigning the pipeline.
@@ -34,7 +34,7 @@ so a migration path exists without redesigning the pipeline.
 - **Without AI** (`AI_PROVIDER=none`, the only implemented value): no code path calls an LLM
   anywhere in this project today — this is not a stub being bypassed, there is nothing to bypass.
 
-## Moving from PostgreSQL to ClickHouse
+## Moving from MySQL to ClickHouse
 
 `packages/clickhouse` provides a working, live-verified adapter (migration, insert, count,
 top-N group-by — see Phase 7 verification log) but is **not** wired into `apps/api`'s routes.
@@ -69,7 +69,7 @@ full credential-compromise demo scenario (5 alerts + 1 incident + 1 report gener
 |------------|-------|-------------|
 | api        | 0.88% | 30.4 MiB    |
 | worker     | 0.77% | 28.4 MiB    |
-| postgres   | 0.06% | 26.8 MiB    |
+| mysql      | varies | Measure locally |
 | nats       | 0.38% | 7.4 MiB     |
 | dashboard  | 0.00% | 7.1 MiB     |
 | **Total**  |       | **~100 MiB** |
@@ -80,7 +80,7 @@ substantial headroom before any of the optional profiles (`scale`, `analytics`, 
 
 ## Expected scaling limitations
 
-The `lite` profile's Postgres-backed correlation/threshold queries scan the `events` table
+The `lite` profile's MySQL-backed correlation/threshold queries scan the `events` table
 directly per rule per event (see `packages/detection-engine`'s threshold helper) rather than
 maintaining running counters. This is correct and simple at demo/small-SOC volume but will not
 scale to high sustained ingestion rates without either the Redis correlation provider (already

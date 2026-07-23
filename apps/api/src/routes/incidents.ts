@@ -4,7 +4,7 @@ import { schema, type Database } from '@siem/database';
 import type { BrokerProvider } from '@siem/broker';
 import { subjects } from '@siem/broker';
 import type { Server as SocketServer } from 'socket.io';
-import { desc, eq } from 'drizzle-orm';
+import { and, desc, eq } from 'drizzle-orm';
 import { requireAuth, requirePermission } from '../auth/middleware.js';
 import { recordAudit } from '../lib/audit.js';
 
@@ -39,7 +39,7 @@ const commentSchema = z.object({ body: z.string().min(1).max(4000) });
 const evidenceSchema = z.object({ kind: z.string().min(1).max(100), reference: z.string().min(1).max(2000), description: z.string().max(2000).optional() });
 const linkAlertsSchema = z.object({ alertIds: z.array(z.string().uuid()).min(1) });
 
-/** Real, Postgres-backed incident-management endpoints (spec §17), mounted under
+/** Real, MySQL-backed incident-management endpoints (spec §17), mounted under
  * `/api/v2/incidents` alongside the v2 alert routes. */
 export function registerIncidentRoutes(app: express.Express, config: IncidentRoutesConfig): void {
   const auth = requireAuth(config.accessSecret);
@@ -48,7 +48,7 @@ export function registerIncidentRoutes(app: express.Express, config: IncidentRou
   app.post('/api/v2/incidents', auth, requirePermission('incidents:write'), async (req, res, next) => {
     try {
       const input = createIncidentSchema.parse(req.body);
-      const [incident] = await config.db
+      const [incidentId] = await config.db
         .insert(schema.incidents)
         .values({
           tenantId: req.user!.tenantId,
@@ -58,7 +58,8 @@ export function registerIncidentRoutes(app: express.Express, config: IncidentRou
           notes: input.notes,
           status: 'new'
         })
-        .returning();
+        .$returningId();
+      const [incident] = await config.db.select().from(schema.incidents).where(eq(schema.incidents.id, incidentId.id));
 
       if (!incident) return res.status(500).json({ error: 'Failed to create incident' });
 
@@ -123,11 +124,12 @@ export function registerIncidentRoutes(app: express.Express, config: IncidentRou
       if (!incident) return res.status(404).json({ error: 'Incident not found' });
 
       const closedAt = patch.status === 'closed' ? new Date() : incident.closedAt;
-      const [updated] = await config.db
+      await config.db
         .update(schema.incidents)
         .set({ ...patch, closedAt, updatedAt: new Date() })
-        .where(eq(schema.incidents.id, incident.id))
-        .returning();
+        .where(eq(schema.incidents.id, incident.id));
+      const [updated] = await config.db.select().from(schema.incidents).where(eq(schema.incidents.id, incident.id));
+      if (!updated) return res.status(500).json({ error: 'Failed to reload updated incident' });
 
       await recordAudit(config.db, {
         tenantId: req.user!.tenantId,
@@ -152,10 +154,11 @@ export function registerIncidentRoutes(app: express.Express, config: IncidentRou
       const [incident] = await config.db.select().from(schema.incidents).where(eq(schema.incidents.id, String(req.params.id)));
       if (!incident) return res.status(404).json({ error: 'Incident not found' });
 
-      const [comment] = await config.db
+      const [commentId] = await config.db
         .insert(schema.incidentComments)
         .values({ incidentId: incident.id, authorId: req.user!.sub, body })
-        .returning();
+        .$returningId();
+      const [comment] = await config.db.select().from(schema.incidentComments).where(eq(schema.incidentComments.id, commentId.id));
 
       await recordAudit(config.db, {
         tenantId: req.user!.tenantId,
@@ -177,10 +180,11 @@ export function registerIncidentRoutes(app: express.Express, config: IncidentRou
       const [incident] = await config.db.select().from(schema.incidents).where(eq(schema.incidents.id, String(req.params.id)));
       if (!incident) return res.status(404).json({ error: 'Incident not found' });
 
-      const [evidence] = await config.db
+      const [evidenceId] = await config.db
         .insert(schema.incidentEvidence)
         .values({ incidentId: incident.id, kind: input.kind, reference: input.reference, description: input.description, addedBy: req.user!.sub })
-        .returning();
+        .$returningId();
+      const [evidence] = await config.db.select().from(schema.incidentEvidence).where(eq(schema.incidentEvidence.id, evidenceId.id));
 
       await recordAudit(config.db, {
         tenantId: req.user!.tenantId,
@@ -204,7 +208,11 @@ export function registerIncidentRoutes(app: express.Express, config: IncidentRou
 
       const links = [];
       for (const alertId of alertIds) {
-        const [link] = await config.db.insert(schema.incidentAlerts).values({ incidentId: incident.id, alertId }).returning();
+        await config.db.insert(schema.incidentAlerts).values({ incidentId: incident.id, alertId });
+        const [link] = await config.db
+          .select()
+          .from(schema.incidentAlerts)
+          .where(and(eq(schema.incidentAlerts.incidentId, incident.id), eq(schema.incidentAlerts.alertId, alertId)));
         links.push(link);
       }
 

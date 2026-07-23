@@ -6,24 +6,24 @@ grows, and what changes at each step.
 
 ## Stage 0: `lite` (default)
 
-Postgres + NATS + one `WORKER_MODE=pipeline` process. Suitable for a demo, a portfolio project,
-or a small SOC ingesting a modest steady volume. Correlation/threshold rules query Postgres
+MySQL + NATS + one `WORKER_MODE=pipeline` process. Suitable for a demo, a portfolio project,
+or a small SOC ingesting a modest steady volume. Correlation/threshold rules query MySQL
 directly per event — simple and correct, but each rule evaluation is its own indexed query.
 
 ## Stage 1: `scale` profile — Redis correlation + MinIO archive
 
-Enable when: Postgres query load from threshold/correlation rules becomes a bottleneck, or
+Enable when: MySQL query load from threshold/correlation rules becomes a bottleneck, or
 local disk for the raw archive is a constraint.
 
 - `CORRELATION_PROVIDER=redis` + `REDIS_URL=redis://redis:6379` — swaps
-  `PostgresCorrelationProvider` for `RedisCorrelationProvider` with zero code changes elsewhere
+  `MySqlCorrelationProvider` for `RedisCorrelationProvider` with zero code changes elsewhere
   (verified: `packages/correlation`'s factory selects the implementation from config; both
   satisfy the same `CorrelationProvider` interface, and both are unit/live-tested).
 - `ARCHIVE_PROVIDER=minio` + `MINIO_*` — swaps the raw archive to S3-compatible object storage
   (verified live: write/read/purge against a real MinIO instance).
 
 Threshold/correlation *query* logic itself is unchanged — only suppression/sequence state
-moves off Postgres. High-volume threshold counting still hits the `events` table.
+moves off MySQL. High-volume threshold counting still hits the `events` table.
 
 ## Stage 2: separate worker processes (`scale` profile, continued)
 
@@ -35,8 +35,8 @@ modes are a documented next step, not yet built out with their own consumer wiri
 
 ## Stage 3: `analytics` profile — ClickHouse event store
 
-Enable when: event volume makes Postgres aggregate queries (top IPs/users/rules, SOC summary
-reports) slow, or retention windows need to grow far beyond what Postgres should hold.
+Enable when: event volume makes MySQL aggregate queries (top IPs/users/rules, SOC summary
+reports) slow, or retention windows need to grow far beyond what MySQL should hold.
 
 `packages/clickhouse` is a live-verified, working adapter (schema migration, insert, count,
 group-by aggregation all confirmed against a real instance) but is **not** wired into
@@ -62,7 +62,7 @@ detection code, but that implementation itself is future work.
 ## What never changes across stages
 
 Canonical event schema, redaction, parsers, the detection-engine rule catalog, and the
-alert/incident/feedback data model in Postgres are stage-independent — scaling the
+alert/incident/feedback data model in MySQL are stage-independent — scaling the
 infrastructure underneath does not require rewriting business logic, by design (spec §2 rule
 30: "Preserve interfaces so heavier components can be enabled later without rewriting business
 logic").

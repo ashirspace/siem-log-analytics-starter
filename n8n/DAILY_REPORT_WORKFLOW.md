@@ -10,7 +10,7 @@ Schedule Trigger (Daily 09:00)
        True -> Send Critical Report Email + SOC Channel
        False -> Send Standard Report Email
   -> Google Drive / S3 (Archive Report)
-  -> Postgres (Report Audit)
+  -> MySQL (Report Audit)
 ```
 
 ## 1. Schedule Trigger — `Daily at 09:00`
@@ -140,18 +140,18 @@ Choose one:
 - **S3**: Upload with server-side encryption and a retention policy.
 - **Local/SFTP**: Store only when access controls and encryption are configured.
 
-## 7. Postgres — `Report Audit`
+## 7. MySQL — `Report Audit`
 
 ```sql
 CREATE TABLE IF NOT EXISTS report_audit (
-  id BIGSERIAL PRIMARY KEY,
-  report_from TIMESTAMPTZ NOT NULL,
-  report_to TIMESTAMPTZ NOT NULL,
-  total_events INTEGER NOT NULL,
-  total_alerts INTEGER NOT NULL,
-  critical_alerts INTEGER NOT NULL,
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  report_from DATETIME(3) NOT NULL,
+  report_to DATETIME(3) NOT NULL,
+  total_events INT NOT NULL,
+  total_alerts INT NOT NULL,
+  critical_alerts INT NOT NULL,
   storage_location TEXT,
-  generated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  generated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
 );
 ```
 

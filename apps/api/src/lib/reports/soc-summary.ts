@@ -22,7 +22,7 @@ export interface SocSummaryReport {
 }
 
 /**
- * Every number here is a real Postgres aggregate for the requested window — spec §23
+ * Every number here is a real MySQL aggregate for the requested window — spec §23
  * ("Reports must be generated from stored data, not static templates with fake values") and
  * §11 acceptance criteria ("a report can be generated and downloaded").
  */

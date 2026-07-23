@@ -4,7 +4,7 @@ import { and, eq } from 'drizzle-orm';
 
 /**
  * Upserts every detection-engine rule's metadata into the `rules` table so alerts can carry a
- * real foreign key (`alerts.rule_id`), and returns a ruleKey -> Postgres UUID map for the
+ * real foreign key (`alerts.rule_id`), and returns a ruleKey -> MySQL UUID map for the
  * pipeline to use when creating alerts. Rules are never implicitly deleted here even if
  * removed from the codebase — that is an explicit admin action (spec §17: rule changes go
  * through versioning/approval, not silent deletion).
@@ -43,7 +43,7 @@ export async function syncRulesToDatabase(db: Database, tenantUuid: string, rule
       continue;
     }
 
-    const [inserted] = await db
+    const [insertedId] = await db
       .insert(schema.rules)
       .values({
         tenantId: tenantUuid,
@@ -63,7 +63,9 @@ export async function syncRulesToDatabase(db: Database, tenantUuid: string, rule
         falsePositiveGuidance: metadata.falsePositiveGuidance,
         recommendedAction: metadata.recommendedAction
       })
-      .returning();
+      .$returningId();
+    if (!insertedId) throw new Error(`Failed to create database row for rule ${metadata.id}`);
+    const [inserted] = await db.select().from(schema.rules).where(eq(schema.rules.id, insertedId.id));
 
     if (inserted) ruleIdByKey.set(metadata.id, inserted.id);
   }

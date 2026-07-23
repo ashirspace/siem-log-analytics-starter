@@ -19,7 +19,7 @@
     "@siem/logger": "0.1.0",
     "dotenv": "^16.5.0",
     "drizzle-orm": "^0.45.2",
-    "postgres": "^3.4.4"
+    "mysql2": "^3.14.5"
   },
   "devDependencies": {
     "drizzle-kit": "^0.31.10",

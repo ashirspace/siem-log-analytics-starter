@@ -127,7 +127,7 @@ export function createEnrichAndDetectHandler(deps: EnrichAndDetectDeps): OnEvent
         continue;
       }
 
-      const [alertRow] = await deps.db
+      const [alertId] = await deps.db
         .insert(schema.alerts)
         .values({
           tenantId: tenantUuid,
@@ -151,7 +151,9 @@ export function createEnrichAndDetectHandler(deps: EnrichAndDetectDeps): OnEvent
           recommendedActions: [rule.recommendedAction],
           dedupeKey: detection.dedupeKey
         })
-        .returning();
+        .$returningId();
+      if (!alertId) continue;
+      const [alertRow] = await deps.db.select().from(schema.alerts).where(eq(schema.alerts.id, alertId.id));
 
       if (!alertRow) continue;
 

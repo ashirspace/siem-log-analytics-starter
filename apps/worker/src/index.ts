@@ -67,7 +67,7 @@ async function main(): Promise<void> {
   logger.info({ mode }, 'Starting SIEM worker');
   await connectWithRetry();
   await db.execute(sql`select 1`);
-  logger.info({ subjects: subjectNames }, 'Worker connected to Postgres and NATS JetStream');
+  logger.info({ subjects: subjectNames }, 'Worker connected to MySQL and NATS JetStream');
 
   if (mode === 'pipeline') await startPipeline();
   ready = true;

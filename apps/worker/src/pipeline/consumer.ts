@@ -7,6 +7,7 @@ import { redactObject } from '@siem/redaction';
 import type { ArchiveProvider } from '@siem/archive';
 import type { Logger } from '@siem/logger';
 import type { CanonicalEvent } from '@siem/event-schema';
+import { and, eq } from 'drizzle-orm';
 import { ZodError } from 'zod';
 import { resolveTenantUuid } from './tenant.js';
 import type { RawLogMessage } from './raw-message.js';
@@ -137,56 +138,66 @@ export function createPipelineHandler(deps: PipelineDeps): MessageHandler {
       redactedEvent
     );
 
-    const inserted = await db
-      .insert(schema.events)
-      .values({
-        id: redactedEvent.id,
-        tenantId: tenantUuid,
-        fingerprint: redactedEvent.fingerprint,
-        schemaVersion: redactedEvent.schemaVersion,
-        timestamp: new Date(redactedEvent.timestamp),
-        receivedAt: new Date(redactedEvent.receivedAt),
-        processedAt: redactedEvent.processedAt ? new Date(redactedEvent.processedAt) : null,
-        source: redactedEvent.source,
-        sourceType: redactedEvent.sourceType,
-        collector: redactedEvent.collector,
-        integration: redactedEvent.integration,
-        parserName: redactedEvent.parser.name,
-        parserVersion: redactedEvent.parser.version,
-        hostName: redactedEvent.host.name,
-        hostIp: redactedEvent.host.ip[0] ?? null,
-        userName: redactedEvent.user.name,
-        userDomain: redactedEvent.user.domain,
-        sourceIp: redactedEvent.network.sourceIp,
-        destinationIp: redactedEvent.network.destinationIp,
-        eventCategory: redactedEvent.event.category,
-        eventType: redactedEvent.event.type,
-        eventAction: redactedEvent.event.action,
-        eventOutcome: redactedEvent.event.outcome,
-        eventCode: redactedEvent.event.code,
-        severity: redactedEvent.event.severity,
-        riskScore: redactedEvent.event.riskScore,
-        httpStatusCode: redactedEvent.http.statusCode,
-        httpMethod: redactedEvent.http.method,
-        message: redactedEvent.message,
-        rawMessage: redactedEvent.rawMessage,
-        redacted: redactedEvent.security.redacted,
-        redactedFields: redactedEvent.security.redactedFields,
-        archivePath: archiveResult.path,
-        document: redactedEvent,
-        tags: redactedEvent.tags
-      })
-      .onConflictDoNothing({ target: [schema.events.tenantId, schema.events.fingerprint] })
-      .returning();
+    const [existing] = await db
+      .select({ id: schema.events.id })
+      .from(schema.events)
+      .where(and(eq(schema.events.tenantId, tenantUuid), eq(schema.events.fingerprint, redactedEvent.fingerprint)));
+
+    if (!existing) {
+      await db
+        .insert(schema.events)
+        .values({
+          id: redactedEvent.id,
+          tenantId: tenantUuid,
+          fingerprint: redactedEvent.fingerprint,
+          schemaVersion: redactedEvent.schemaVersion,
+          timestamp: new Date(redactedEvent.timestamp),
+          receivedAt: new Date(redactedEvent.receivedAt),
+          processedAt: redactedEvent.processedAt ? new Date(redactedEvent.processedAt) : null,
+          source: redactedEvent.source,
+          sourceType: redactedEvent.sourceType,
+          collector: redactedEvent.collector,
+          integration: redactedEvent.integration,
+          parserName: redactedEvent.parser.name,
+          parserVersion: redactedEvent.parser.version,
+          hostName: redactedEvent.host.name,
+          hostIp: redactedEvent.host.ip[0] ?? null,
+          userName: redactedEvent.user.name,
+          userDomain: redactedEvent.user.domain,
+          sourceIp: redactedEvent.network.sourceIp,
+          destinationIp: redactedEvent.network.destinationIp,
+          eventCategory: redactedEvent.event.category,
+          eventType: redactedEvent.event.type,
+          eventAction: redactedEvent.event.action,
+          eventOutcome: redactedEvent.event.outcome,
+          eventCode: redactedEvent.event.code,
+          severity: redactedEvent.event.severity,
+          riskScore: redactedEvent.event.riskScore,
+          httpStatusCode: redactedEvent.http.statusCode,
+          httpMethod: redactedEvent.http.method,
+          message: redactedEvent.message,
+          rawMessage: redactedEvent.rawMessage,
+          redacted: redactedEvent.security.redacted,
+          redactedFields: redactedEvent.security.redactedFields,
+          archivePath: archiveResult.path,
+          document: redactedEvent,
+          tags: redactedEvent.tags
+        })
+        .onDuplicateKeyUpdate({ set: { fingerprint: redactedEvent.fingerprint } });
+    }
 
     await deps.broker.publish(subjectNames.logsNormalized, redactedEvent, { msgId: redactedEvent.fingerprint });
 
     eventsProcessedTotal.inc();
     deps.logger.debug({ eventId: redactedEvent.id, subject: meta.subject }, 'Event processed through pipeline');
 
-    // A conflict (redelivery of an already-stored event) means `inserted` is empty; detection
-    // already ran the first time, so there is nothing further to do for this delivery.
-    const eventRow = inserted[0];
+    // MySQL does not return inserted rows. Reload by the unique tenant/fingerprint pair and
+    // only run detection when this delivery's UUID is the row that actually won the insert.
+    const [storedEvent] = await db
+      .select()
+      .from(schema.events)
+      .where(and(eq(schema.events.tenantId, tenantUuid), eq(schema.events.fingerprint, redactedEvent.fingerprint)));
+    const eventRow = !existing && storedEvent?.id === redactedEvent.id ? storedEvent : undefined;
     if (eventRow && deps.onEventStored) {
       try {
         await deps.onEventStored(eventRow, redactedEvent, tenantUuid);

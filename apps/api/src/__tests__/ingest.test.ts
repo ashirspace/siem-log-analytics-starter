@@ -4,7 +4,7 @@ import { loadConfig, resetConfigCacheForTests } from '@siem/config';
 import { buildRawLogMessage, createIngestAuthentication } from '../ingest.js';
 
 const requiredConfig = {
-  DATABASE_URL: 'postgres://test:test@localhost:5432/test',
+  DATABASE_URL: 'mysql://test:test@localhost:3306/test',
   JWT_ACCESS_SECRET: 'test-access-secret-at-least-16',
   JWT_REFRESH_SECRET: 'test-refresh-secret-at-least-16'
 };
