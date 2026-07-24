@@ -1,6 +1,5 @@
 export * from './types.js';
 export * from './registry.js';
-export * from './configurable.js';
 export * from './parsers/json-parser.js';
 export * from './parsers/windows-event-parser.js';
 export * from './parsers/linux-auth-parser.js';

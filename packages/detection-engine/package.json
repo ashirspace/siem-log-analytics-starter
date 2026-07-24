@@ -16,8 +16,7 @@
     "@siem/enrichment": "0.1.0",
     "@siem/event-schema": "0.1.0",
     "drizzle-orm": "^0.45.2",
-    "yaml": "^2.6.0",
-    "zod": "^3.25.0"
+    "yaml": "^2.6.0"
   },
   "devDependencies": {
     "typescript": "^5.8.0",

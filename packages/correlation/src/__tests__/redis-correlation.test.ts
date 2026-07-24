@@ -5,7 +5,8 @@ import { RedisCorrelationProvider } from '../redis-correlation.js';
 /**
  * A minimal in-memory fake covering only the ioredis surface RedisCorrelationProvider uses
  * (exists/get/set with EX), including TTL expiry — enough to prove the provider's logic is
- * correct without requiring a live Redis server for unit tests.
+ * correct without requiring a live Redis server for unit tests. Live wiring against a real
+ * Redis instance is verified separately (see docs/IMPLEMENTATION_STATUS.md Phase 7).
  */
 class FakeRedis {
   private store = new Map<string, { value: string; expiresAt?: number }>();

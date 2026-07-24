@@ -2,7 +2,7 @@ import type { BrokerProvider, MessageHandler } from '@siem/broker';
 import { subjects } from '@siem/broker';
 import { getDb, schema } from '@siem/database';
 import { defaultParserRegistry, ParseError, type ParserRegistry } from '@siem/parsers';
-import { normalizeToCanonicalEvent, type NormalizationConfiguration } from '@siem/normalization';
+import { normalizeToCanonicalEvent } from '@siem/normalization';
 import { redactObject } from '@siem/redaction';
 import type { ArchiveProvider } from '@siem/archive';
 import type { Logger } from '@siem/logger';
@@ -22,9 +22,6 @@ export interface PipelineDeps {
   streamPrefix: string;
   logger: Logger;
   registry?: ParserRegistry;
-  normalizationConfig: NormalizationConfiguration;
-  defaultTenantId: string;
-  defaultOrganizationId: string;
   onEventStored?: OnEventStored;
 }
 
@@ -50,7 +47,7 @@ export function createPipelineHandler(deps: PipelineDeps): MessageHandler {
     deadLetterTotal.inc({ stage });
     deps.logger.warn({ stage, reason, deliveryCount }, 'Routing message to dead letter');
     try {
-      const tenantUuid = await resolveTenantUuid(db, deps.defaultTenantId);
+      const tenantUuid = await resolveTenantUuid(db, 'default');
       await db.insert(schema.deadLetterEvents).values({
         tenantId: tenantUuid,
         stage,
@@ -89,7 +86,7 @@ export function createPipelineHandler(deps: PipelineDeps): MessageHandler {
       return;
     }
 
-    const tenantLogicalName = message.tenantId ?? deps.defaultTenantId;
+    const tenantLogicalName = message.tenantId ?? 'default';
     let tenantUuid: string;
     try {
       tenantUuid = await resolveTenantUuid(db, tenantLogicalName);
@@ -101,21 +98,15 @@ export function createPipelineHandler(deps: PipelineDeps): MessageHandler {
 
     let canonicalEvent;
     try {
-      canonicalEvent = normalizeToCanonicalEvent(
-        parseOutcome.fields,
-        {
-          tenantId: tenantLogicalName,
-          organizationId: deps.defaultOrganizationId,
-          source: message.source,
-          sourceType: parseOutcome.fields.sourceType ?? message.sourceType,
-          collector: message.collector,
-          integration: message.integration,
-          parserName: parseOutcome.parserName,
-          parserVersion: parseOutcome.parserVersion,
-          requestId: message.requestId
-        },
-        deps.normalizationConfig
-      );
+      canonicalEvent = normalizeToCanonicalEvent(parseOutcome.fields, {
+        tenantId: tenantLogicalName,
+        source: message.source,
+        sourceType: parseOutcome.fields.sourceType ?? message.sourceType,
+        collector: message.collector,
+        integration: message.integration,
+        parserName: parseOutcome.parserName,
+        parserVersion: parseOutcome.parserVersion
+      });
     } catch (error) {
       const reason = error instanceof ZodError ? JSON.stringify(error.issues) : 'Normalization failed';
       await deadLetter('normalize', reason, message, meta.deliveryCount);

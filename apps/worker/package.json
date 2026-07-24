@@ -9,7 +9,8 @@
     "build": "tsc -p tsconfig.json",
     "start:prod": "node dist/index.js",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run --passWithNoTests",
+    "demo:credential-compromise": "tsx src/demo/credential-compromise.ts"
   },
   "dependencies": {
     "@siem/archive": "0.1.0",

@@ -1,9 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { canonicalEventSchema, computeFingerprint, type CanonicalEvent, type Severity } from '@siem/event-schema';
+import { canonicalEventSchema, computeFingerprint, normalizeSeverity, type CanonicalEvent } from '@siem/event-schema';
 import type { ParsedFields } from '@siem/parsers';
 import { validateIp } from './ip.js';
 import { normalizeOutcome } from './outcome.js';
-import type { NormalizationConfiguration } from './config.js';
 
 export interface NormalizeMeta {
   tenantId?: string;
@@ -14,7 +13,6 @@ export interface NormalizeMeta {
   integration?: string;
   parserName: string;
   parserVersion: string;
-  requestId?: string;
 }
 
 function toUtcIsoString(value?: string): string {
@@ -32,26 +30,7 @@ function toUtcIsoString(value?: string): string {
  * normalization must not be the place secrets get scrubbed, because the raw archive writer
  * needs the redacted message this function returns as an input, not decide redaction itself.
  */
-function normalizeConfiguredSeverity(value: string | number | undefined, config: NormalizationConfiguration): Severity {
-  if (typeof value === 'number') {
-    const match = [...config.numericSeverityThresholds]
-      .sort((left, right) => right.minimum - left.minimum)
-      .find((threshold) => value >= threshold.minimum);
-    return match?.severity ?? config.defaultSeverity;
-  }
-  const normalized = value?.trim().toLowerCase();
-  if (!normalized) return config.defaultSeverity;
-  for (const [severity, aliases] of Object.entries(config.severityAliases)) {
-    if (aliases.includes(normalized)) return severity as Severity;
-  }
-  return config.defaultSeverity;
-}
-
-export function normalizeToCanonicalEvent(
-  fields: ParsedFields,
-  meta: NormalizeMeta,
-  config: NormalizationConfiguration
-): CanonicalEvent {
+export function normalizeToCanonicalEvent(fields: ParsedFields, meta: NormalizeMeta): CanonicalEvent {
   const timestamp = toUtcIsoString(fields.timestamp);
   const receivedAt = new Date().toISOString();
   const sourceIp = validateIp(fields.sourceIp);
@@ -68,7 +47,7 @@ export function normalizeToCanonicalEvent(
   });
 
   const candidate = {
-    schemaVersion: config.schemaVersion,
+    schemaVersion: '1.0.0',
     id: randomUUID(),
     fingerprint,
     timestamp,
@@ -133,9 +112,9 @@ export function normalizeToCanonicalEvent(
       category: fields.eventType ?? null,
       type: fields.eventType ?? null,
       action: fields.action ?? null,
-      outcome: normalizeOutcome(fields.outcome, config),
+      outcome: normalizeOutcome(fields.outcome),
       code: fields.eventCode ?? null,
-      severity: normalizeConfiguredSeverity(fields.severity, config),
+      severity: normalizeSeverity(fields.severity),
       riskScore: 0
     },
 
@@ -150,7 +129,7 @@ export function normalizeToCanonicalEvent(
     labels: {},
     tags: fields.tags ?? [],
     traceId: null,
-    requestId: meta.requestId ?? null
+    requestId: null
   };
 
   return canonicalEventSchema.parse(candidate);

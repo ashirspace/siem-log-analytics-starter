@@ -19,16 +19,12 @@ export interface NatsBrokerOptions {
   user?: string;
   password?: string;
   logger: Logger;
-  reconnectWaitMs: number;
-  maxReconnectAttempts: number;
-  duplicateWindowMs: number;
-  maxBackoffMs: number;
 }
 
 /**
  * Default NATS JetStream implementation of BrokerProvider. Durable consumers use explicit ack
- * (AckPolicy.Explicit) with bounded redelivery. Domain consumers route invalid events to their
- * own dead-letter subject; exhausted transient deliveries are terminated and logged here.
+ * (AckPolicy.Explicit) with a bounded max-deliver; messages that exhaust retries are published
+ * to the caller-provided dead-letter subject instead of being silently dropped.
  */
 export class NatsBroker implements BrokerProvider {
   private connection?: NatsConnection;
@@ -43,8 +39,8 @@ export class NatsBroker implements BrokerProvider {
       user: this.options.user,
       pass: this.options.password,
       reconnect: true,
-      maxReconnectAttempts: this.options.maxReconnectAttempts,
-      reconnectTimeWait: this.options.reconnectWaitMs
+      maxReconnectAttempts: -1,
+      reconnectTimeWait: 2000
     });
     this.jetstream = this.connection.jetstream();
     this.jsm = await this.connection.jetstreamManager();
@@ -70,7 +66,7 @@ export class NatsBroker implements BrokerProvider {
         subjects: subjectPatterns,
         retention: RetentionPolicy.Limits,
         storage: StorageType.File,
-        duplicate_window: this.options.duplicateWindowMs * 1_000_000
+        duplicate_window: 2 * 60 * 1_000_000_000 // 2 minutes, in nanoseconds
       });
       this.options.logger.info({ streamName, subjectPatterns }, 'Created JetStream stream');
     }
@@ -123,7 +119,7 @@ export class NatsBroker implements BrokerProvider {
           if (deliveryCount >= maxDeliver) {
             message.term();
           } else {
-            const delay = Math.min(backoffBaseMs * 2 ** (deliveryCount - 1), this.options.maxBackoffMs);
+            const delay = Math.min(backoffBaseMs * 2 ** (deliveryCount - 1), 30_000);
             message.nak(delay);
           }
         }

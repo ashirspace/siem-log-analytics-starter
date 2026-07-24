@@ -19,26 +19,6 @@ export async function syncRulesToDatabase(db: Database, tenantUuid: string, rule
       .where(and(eq(schema.rules.tenantId, tenantUuid), eq(schema.rules.ruleKey, metadata.id)));
 
     if (existing) {
-      await db
-        .update(schema.rules)
-        .set({
-          name: metadata.name,
-          description: metadata.description,
-          ruleType: metadata.ruleType,
-          severity: metadata.severity,
-          confidence: metadata.confidence,
-          currentVersion: metadata.version,
-          mitreTactics: metadata.mitreTactics,
-          mitreTechniques: metadata.mitreTechniques,
-          requiredDataSources: metadata.requiredDataSources,
-          groupingFields: metadata.groupingFields,
-          timeWindowSeconds: metadata.timeWindowSeconds,
-          suppressionWindowSeconds: metadata.suppressionWindowSeconds,
-          falsePositiveGuidance: metadata.falsePositiveGuidance,
-          recommendedAction: metadata.recommendedAction,
-          updatedAt: new Date()
-        })
-        .where(eq(schema.rules.id, existing.id));
       ruleIdByKey.set(metadata.id, existing.id);
       continue;
     }
@@ -64,9 +44,9 @@ export async function syncRulesToDatabase(db: Database, tenantUuid: string, rule
         recommendedAction: metadata.recommendedAction
       })
       .$returningId();
+
     if (!insertedId) throw new Error(`Failed to create database row for rule ${metadata.id}`);
     const [inserted] = await db.select().from(schema.rules).where(eq(schema.rules.id, insertedId.id));
-
     if (inserted) ruleIdByKey.set(metadata.id, inserted.id);
   }
 

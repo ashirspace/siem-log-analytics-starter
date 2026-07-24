@@ -39,8 +39,8 @@ feature) — **never** commit real values into the workflow JSON files themselve
 
 ```env
 SIEM_API_BASE_URL=http://api:4000        # internal Docker network hostname, not localhost
-SIEM_INGEST_API_KEY=<same value as INGEST_API_KEY>
-SIEM_SERVICE_EMAIL=<configured service account email>
+SIEM_INGEST_API_KEY=demo-key             # change before any real deployment
+SIEM_SERVICE_EMAIL=admin@example.com     # a seeded/dedicated service account
 SIEM_SERVICE_PASSWORD=...                # that account's password
 SIEM_SERVICE_TOKEN=...                   # a long-lived access token, if used instead of login
 SOC_NOTIFICATION_EMAIL=soc@example.local

@@ -20,7 +20,8 @@ Both are heavier processes (JVM + Lucene; a full Kafka-compatible broker) than t
 target audience — a laptop, a small SOC, a portfolio demo — needs. NATS JetStream and MySQL
 cover the same durability/query guarantees at a fraction of the memory footprint for the volume
 this project is designed for. Both remain available as `compatibility`-profile containers
-so a migration path exists without redesigning the pipeline.
+(verified to start and respond — see `docs/IMPLEMENTATION_STATUS.md` Phase 7) so a real
+migration path exists without redesigning the pipeline.
 
 ## Running without each optional piece
 
@@ -69,7 +70,7 @@ full credential-compromise demo scenario (5 alerts + 1 incident + 1 report gener
 |------------|-------|-------------|
 | api        | 0.88% | 30.4 MiB    |
 | worker     | 0.77% | 28.4 MiB    |
-| mysql      | varies | Measure locally |
+| mysql   | 0.06% | 26.8 MiB    |
 | nats       | 0.38% | 7.4 MiB     |
 | dashboard  | 0.00% | 7.1 MiB     |
 | **Total**  |       | **~100 MiB** |

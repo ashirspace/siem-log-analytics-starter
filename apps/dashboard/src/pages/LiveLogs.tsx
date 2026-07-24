@@ -19,6 +19,7 @@ export function LiveLogsPage() {
   const [search, setSearch] = useState('');
   const [severity, setSeverity] = useState<'all' | Severity>('all');
   const [error, setError] = useState('');
+  const [busy, setBusy] = useState('');
 
   useEffect(() => {
     api.logs().then(setLogs).catch((err: Error) => setError(err.message));
@@ -43,6 +44,18 @@ export function LiveLogsPage() {
         .some((value) => String(value).toLowerCase().includes(term));
     });
   }, [logs, search, severity]);
+
+  async function generate(type: string) {
+    setBusy(type);
+    setError('');
+    try {
+      await api.generate(type);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to generate logs');
+    } finally {
+      setBusy('');
+    }
+  }
 
   function copyRow(log: LogEvent) {
     void navigator.clipboard.writeText(JSON.stringify(log, null, 2));
@@ -77,6 +90,31 @@ export function LiveLogsPage() {
       </div>
 
       {error && <div className="error-banner">{error}</div>}
+
+      <section className="attack-lab">
+        <div>
+          <p className="eyebrow">Testing lab</p>
+          <h2>Generate safe synthetic events</h2>
+          <p>These buttons only create demo log records. They do not execute real attacks.</p>
+        </div>
+        <div className="attack-buttons">
+          <button className="secondary attack" onClick={() => generate('normal')} disabled={!!busy}>
+            Normal traffic
+          </button>
+          <button className="attack" onClick={() => generate('bruteforce')} disabled={!!busy}>
+            Brute-force sequence
+          </button>
+          <button className="attack" onClick={() => generate('webattack')} disabled={!!busy}>
+            SQL injection
+          </button>
+          <button className="attack" onClick={() => generate('powershell')} disabled={!!busy}>
+            Suspicious PowerShell
+          </button>
+          <button className="attack" onClick={() => generate('privilege')} disabled={!!busy}>
+            Privilege change
+          </button>
+        </div>
+      </section>
 
       <section className="panel">
         <div className="panel-heading">

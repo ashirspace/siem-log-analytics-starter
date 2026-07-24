@@ -7,7 +7,6 @@ import { nginxAccessParser } from './parsers/nginx-access-parser.js';
 import { syslogParser } from './parsers/syslog-parser.js';
 import { genericKvParser } from './parsers/generic-kv-parser.js';
 import { fallbackTextParser } from './parsers/fallback-text-parser.js';
-import { createConfigurableParser, loadParserConfiguration } from './configurable.js';
 
 /**
  * Order matters: more specific parsers must be checked before more general ones (windows/
@@ -57,25 +56,3 @@ export class ParserRegistry {
 }
 
 export const defaultParserRegistry = new ParserRegistry();
-
-const BUILT_IN_PARSERS = new Map(DEFAULT_PARSERS.map((parser) => [parser.name, parser]));
-
-/** Builds the runtime registry entirely from a validated JSON file. Custom mapping parsers can
- * be inserted anywhere in the configured order; unknown or duplicate names fail startup. */
-export function loadParserRegistry(path: string): ParserRegistry {
-  const config = loadParserConfiguration(path);
-  const custom = new Map(config.custom.map((definition) => [definition.name, createConfigurableParser(definition)]));
-  const seen = new Set<string>();
-  const parsers = config.order.map((name) => {
-    if (seen.has(name)) throw new Error(`Parser configuration contains duplicate parser "${name}"`);
-    seen.add(name);
-    const parser = custom.get(name) ?? BUILT_IN_PARSERS.get(name);
-    if (!parser) throw new Error(`Parser configuration references unknown parser "${name}"`);
-    return parser;
-  });
-  for (const name of custom.keys()) {
-    if (!seen.has(name)) throw new Error(`Custom parser "${name}" is not present in parser order`);
-  }
-  if (parsers.at(-1)?.name !== 'fallback-text') throw new Error('fallback-text must be the final configured parser');
-  return new ParserRegistry(parsers);
-}

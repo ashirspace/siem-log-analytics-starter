@@ -11,4 +11,3 @@ export * from './sigma/field-map.js';
 export * from './sigma/adapter.js';
 export * from './helpers/threshold.js';
 export * from './helpers/patterns.js';
-export * from './declarative.js';

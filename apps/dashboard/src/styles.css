@@ -262,7 +262,7 @@ textarea:focus-visible {
 }
 
 .panel-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 59px; padding: 15px 19px; border-bottom: 1px solid var(--border); }
-.panel-heading h2 { margin: 3px 0 0; font-size: 15px; letter-spacing: -0.02em; }
+.panel-heading h2, .attack-lab h2 { margin: 3px 0 0; font-size: 15px; letter-spacing: -0.02em; }
 .panel-heading a { color: var(--text-soft); font-size: 12px; font-weight: 600; text-decoration: none; }
 .panel-heading a:hover { color: var(--accent); }
 .chart-panel { margin-top: 18px; margin-bottom: 18px; }
@@ -342,6 +342,8 @@ td small { margin-top: 3px; color: var(--faint); }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 10px; }
 .message-cell { min-width: 260px; max-width: 460px; line-height: 1.5; white-space: normal; }
 
+.attack-lab { display: flex; align-items: center; justify-content: space-between; gap: 22px; margin-bottom: 18px; padding: 18px 20px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: linear-gradient(120deg, rgba(121, 167, 255, 0.07), rgba(16, 23, 32, 0.92) 42%); }
+.attack-lab p:not(.eyebrow) { margin: 6px 0 0; color: var(--muted); font-size: 12px; }
 .attack-buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 7px; }
 .attack { min-height: 35px; padding: 7px 10px; border-color: var(--border-strong); background: var(--surface-soft); color: var(--text-soft); font-size: 11px; }
 .attack:hover { background: #222e3b; color: var(--text); }
@@ -393,6 +395,7 @@ td small { margin-top: 3px; color: var(--faint); }
   .metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .two-column { grid-template-columns: 1fr; }
   .alert-list { max-height: 560px; }
+  .attack-lab { align-items: flex-start; flex-direction: column; }
   .attack-buttons { justify-content: flex-start; }
 }
 

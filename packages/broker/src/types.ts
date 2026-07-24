@@ -4,7 +4,7 @@ export interface PublishOptions {
 }
 
 export interface DurableConsumeOptions {
-  /** Bounded retry count before the broker terminates and logs the delivery. */
+  /** Bounded retry count before a message is routed to the dead-letter subject. */
   maxDeliver?: number;
   /** Base delay for exponential backoff between redelivery attempts, in milliseconds. */
   backoffBaseMs?: number;

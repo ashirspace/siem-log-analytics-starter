@@ -26,8 +26,6 @@ COPY --from=build /app/package.json ./package.json
 COPY --from=build /app/packages ./packages
 COPY --from=build /app/apps/worker/package.json ./apps/worker/package.json
 COPY --from=build /app/apps/worker/dist ./apps/worker/dist
-COPY config ./config
-COPY rules/sigma ./rules/sigma
 RUN mkdir -p /app/archive
 EXPOSE 9100
 CMD ["node", "apps/worker/dist/index.js"]

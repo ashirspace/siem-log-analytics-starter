@@ -11,8 +11,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@siem/event-schema": "0.1.0",
-    "zod": "^3.25.0"
+    "@siem/event-schema": "0.1.0"
   },
   "devDependencies": {
     "typescript": "^5.8.0",
