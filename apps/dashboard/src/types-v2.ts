@@ -116,6 +116,78 @@ export interface SourceV2 {
   silent: boolean;
 }
 
+export type WebsiteConnectionStatus = 'connected' | 'awaiting_logs' | 'disconnected';
+export type HostingProvider =
+  | 'aws'
+  | 'azure'
+  | 'google_cloud'
+  | 'vercel'
+  | 'render'
+  | 'railway'
+  | 'hostinger'
+  | 'digitalocean'
+  | 'vps'
+  | 'docker'
+  | 'other';
+export type BackendRuntime =
+  | 'universal'
+  | 'node'
+  | 'nextjs'
+  | 'python'
+  | 'django_flask'
+  | 'php'
+  | 'laravel'
+  | 'java'
+  | 'spring_boot'
+  | 'dotnet'
+  | 'go'
+  | 'ruby_rails';
+
+export interface WebsiteConnection {
+  id: string;
+  websiteUrl: string;
+  sourceName: string;
+  hostingProvider: HostingProvider;
+  runtime: BackendRuntime;
+  apiKeyPrefix: string;
+  active: boolean;
+  status: WebsiteConnectionStatus;
+  ingestionPath: string;
+  apiKeyHeader: string;
+  verificationStartedAt: string;
+  lastReceivedAt: string | null;
+  lastTestedAt: string | null;
+  disconnectedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  apiKey?: string;
+  message?: string;
+}
+
+export interface WebsiteConnectionTest {
+  connected: boolean;
+  status: WebsiteConnectionStatus | 'processing';
+  message: string;
+  lastEvent?: {
+    id: string;
+    timestamp: string;
+    receivedAt: string;
+    message: string | null;
+  };
+}
+
+export interface WebsiteConnectionLog {
+  id: string;
+  timestamp: string;
+  severity: SeverityV2;
+  eventType: string | null;
+  eventAction: string | null;
+  eventOutcome: string | null;
+  sourceIp: string | null;
+  userName: string | null;
+  message: string | null;
+}
+
 export interface AuditLogEntry {
   id: string;
   actorId: string | null;

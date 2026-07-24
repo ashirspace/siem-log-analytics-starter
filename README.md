@@ -1,505 +1,1160 @@
 # Sentinel Flow
 
-Sentinel Flow is a configuration-driven SIEM pipeline with one focused workflow:
+Sentinel Flow is a Node.js SIEM application that receives website and application logs over HTTP, processes them through a durable pipeline, stores them in MySQL, evaluates detection rules, and displays the results in a React dashboard.
 
 ```text
-HTTP + API key
-  → durable NATS ingestion
-  → configurable parsing and canonical normalization
-  → declarative detection and risk scoring
-  → MySQL event and alert storage
-  → Socket.IO dashboard + signed n8n webhook
+External application backend
+        |
+        | HTTPS POST /api/ingest/:connectionId + x-api-key
+        v
+Sentinel Flow API
+        |
+        v
+NATS JetStream
+        |
+        v
+Worker: parse -> normalize -> redact -> detect
+        |
+        v
+MySQL -> dashboard, alerts, Socket.IO, optional n8n
 ```
 
-The API returns `202 Accepted` only after NATS JetStream confirms that the raw log is durable. The worker then parses, normalizes, redacts, stores, scores, and evaluates it automatically. Invalid content is routed to dead-letter storage; transient infrastructure failures use bounded redelivery with exponential backoff.
+The external website pushes logs to Sentinel Flow. Sentinel Flow does not obtain private application logs simply by receiving a public website URL.
 
-## Configuration model
+## Contents
 
-Pipeline behavior is external to the implementation:
+- [Project structure](#project-structure)
+- [Requirements](#requirements)
+- [Recommended setup with Docker](#recommended-setup-with-docker)
+- [Environment variables and configuration locations](#environment-variables-and-configuration-locations)
+- [Run services without application containers](#run-services-without-application-containers)
+- [Connect any hosted backend](#connect-any-hosted-backend)
+- [Test ingestion manually](#test-ingestion-manually)
+- [View logs and alerts](#view-logs-and-alerts)
+- [Production deployment notes](#production-deployment-notes)
+- [Troubleshooting](#troubleshooting)
 
-| Concern | Source |
-|---|---|
-| API keys, headers, limits, service URLs, retry policy | Environment variables |
-| Parser order and custom field mappings | [`config/parsers.json`](config/parsers.json) |
-| Canonical severity and outcome mappings | [`config/normalization.json`](config/normalization.json) |
-| Detection predicates, thresholds, metadata, and templates | [`config/detection-rules.json`](config/detection-rules.json) |
-| Risk weights, alert thresholds, and classification behavior | [`config/risk-scoring.json`](config/risk-scoring.json) |
-| Live enabled/severity/confidence/suppression overrides | MySQL `rules` table |
+## Project structure
 
-Configuration files are validated with Zod when the worker starts. Invalid files, duplicate rule IDs, unknown parser names, invalid regular expressions, or an unsafe production environment stop startup with a clear error. File changes require a worker restart; approved database overrides refresh on `RULE_OVERRIDES_REFRESH_MS` without a restart.
+Keep this directory structure when cloning or deploying the project because the npm workspaces and Docker builds use these paths:
 
-## Dependencies
+```text
+siem-log-analytics-starter/
+├── apps/
+│   ├── api/                    Express API, authentication, ingestion and Socket.IO
+│   │   ├── src/
+│   │   └── .env.example       Non-Docker API environment template
+│   ├── dashboard/              React and Vite frontend
+│   │   ├── src/
+│   │   └── .env.example       Non-Docker frontend environment template
+│   └── worker/                 Parsing, normalization, storage and detection pipeline
+│       ├── src/
+│       └── .env.example       Non-Docker worker environment template
+├── packages/
+│   ├── broker/                 NATS JetStream client
+│   ├── config/                 Shared environment validation
+│   ├── database/               MySQL schema, migrations and seed script
+│   ├── detection-engine/       Detection and correlation rules
+│   ├── event-schema/           Canonical event schema
+│   ├── normalization/          Event normalization
+│   ├── parsers/                JSON, syslog, Linux, Windows and web-log parsers
+│   └── redaction/              Sensitive-value redaction
+├── config/
+│   ├── parsers.json            Parser order and custom parser mappings
+│   ├── normalization.json      Severity and outcome normalization
+│   ├── detection-rules.json    Configurable detection rules
+│   └── risk-scoring.json       Risk score and alert thresholds
+├── rules/sigma/                Optional Sigma rules
+├── data/                       Local enrichment data
+├── docker-compose.yml          Local and production-like service definitions
+├── .env.example               Docker and root command environment template
+├── package.json               npm workspace commands
+└── README.md
+```
 
-- Docker Desktop with Docker Compose, or Node.js 22+ and npm
+### Service responsibilities
+
+| Service | Default address | Responsibility |
+|---|---|---|
+| Dashboard | `http://localhost:5174` with Docker, `http://localhost:5173` with Vite | View logs, alerts, incidents, sources and reports |
+| API | `http://localhost:4000` | Receive logs, serve dashboard data and provide Socket.IO events |
+| Worker | Internal; health listener uses port `9100` | Parse, normalize, redact, store and detect |
+| MySQL | Host port `3308` | Persistent events, alerts, users, rules and incidents |
+| NATS | `nats://localhost:4222` | Durable transport between the API and worker |
+
+The API and worker are both backend services. Both must be running for an accepted HTTP log to reach MySQL.
+
+## Requirements
+
+### Recommended
+
+- Git
+- Docker Desktop or Docker Engine
+- Docker Compose v2
+- At least 4 GB of free memory for the local stack
+
+### For running Node.js services directly
+
+- Node.js 22 or later
+- npm
 - MySQL 8.4
-- NATS 2.10 with JetStream
-- n8n only when automation delivery is enabled
+- NATS 2.10 with JetStream enabled
 
-The dashboard, API, worker, MySQL, and NATS are included in the Compose `lite` profile. MySQL is exposed on host port `3308` by default so it can coexist with another local MySQL server; services inside Compose use port `3306`. `DATABASE_URL` is for commands run on the host, while `DATABASE_INTERNAL_URL` uses the Compose service hostname `mysql`. URL-encode special characters in database passwords inside both URLs.
-
-## Run locally with Docker
-
-1. Create the local environment:
-
-   ```bash
-   cp .env.example .env
-   ```
-
-   Replace every `CHANGE_ME` value in `.env`. Sentinel Flow has no built-in database,
-   dashboard, JWT, or ingestion credentials.
-
-2. Build the images and run the database migration:
-
-   ```bash
-   docker compose --profile lite build
-   docker compose --profile lite up migrate
-   ```
-
-3. Bootstrap the configured tenant and dashboard administrator:
-
-   ```bash
-   docker compose --profile lite run --rm --no-deps api node packages/database/dist/seed.js
-   ```
-
-4. Start the pipeline:
-
-   ```bash
-   docker compose --profile lite up -d api worker dashboard
-   ```
-
-5. Open:
-
-   - Dashboard: `http://localhost:5174`
-   - API health: `http://localhost:4000/api/health`
-   - Worker health: `http://localhost:9100/health` when that port is exposed
-
-The ingest key is the unique value you placed in `INGEST_API_KEY`. Keep it server-side.
-
-Stop the stack with `docker compose --profile lite down`. Add `-v` only when you intentionally want to delete MySQL, NATS, and archive volumes.
-
-## Run locally without application containers
-
-Start only the infrastructure:
+Check the installed tools:
 
 ```bash
-docker compose --profile lite up -d mysql nats
-npm ci
-DATABASE_URL="$DATABASE_URL" npm run db:migrate
-npm run db:seed
+git --version
+docker --version
+docker compose version
+node --version
+npm --version
+```
+
+## Recommended setup with Docker
+
+Docker is the easiest setup because it starts MySQL, NATS, the migration job, API, worker and dashboard with compatible networking.
+
+### 1. Clone and enter the repository
+
+```bash
+git clone https://github.com/ashirspace/siem-log-analytics-starter.git
+cd siem-log-analytics-starter
+```
+
+Switch to the required branch if necessary:
+
+```bash
+git switch Ashir
+```
+
+### 2. Create the root environment file
+
+```bash
+cp .env.example .env
+```
+
+Edit the new `.env` file in the repository root. Replace every `CHANGE_ME` value and add `CORS_ORIGINS`, which is required by Docker Compose.
+
+A minimal local example is:
+
+```dotenv
+NODE_ENV=development
+
+MYSQL_USER=siem
+MYSQL_PASSWORD=replace_with_database_password
+MYSQL_ROOT_PASSWORD=replace_with_different_root_password
+MYSQL_DATABASE=siem
+MYSQL_PORT=3308
+
+# Used by npm commands running on the host machine.
+DATABASE_URL=mysql://siem:replace_with_database_password@localhost:3308/siem
+
+# Used by API, worker and migration containers.
+DATABASE_INTERNAL_URL=mysql://siem:replace_with_database_password@mysql:3306/siem
+
+JWT_ACCESS_SECRET=replace_with_at_least_32_random_characters
+JWT_REFRESH_SECRET=replace_with_another_32_random_value
+
+INGEST_API_KEY=replace_with_a_long_random_ingestion_key
+INGEST_API_KEY_HEADER=x-api-key
+INGEST_BODY_LIMIT=2mb
+INGEST_MAX_BATCH_SIZE=1000
+INGEST_DEFAULT_SOURCE=http-ingest
+INGEST_DEFAULT_SOURCE_TYPE=application
+INGEST_DEFAULT_INTEGRATION=http-json
+
+DEFAULT_TENANT_ID=default
+DEFAULT_ORGANIZATION_ID=default
+SEED_TENANT_NAME=default
+SEED_ADMIN_EMAIL=admin@example.com
+SEED_ADMIN_DISPLAY_NAME=Sentinel Flow Administrator
+SEED_ADMIN_PASSWORD=replace_with_a_strong_dashboard_password
+
+# The exact browser origin used to open the dashboard.
+CORS_ORIGINS=http://localhost:5174
+
+# This value is compiled into the Docker dashboard image.
+VITE_API_URL=http://localhost:4000
+
+N8N_ENABLED=false
+```
+
+Generate secure values instead of inventing short passwords:
+
+```bash
+openssl rand -hex 32
+```
+
+Run the command separately for the JWT access secret, refresh secret and ingestion key.
+
+### 3. Understand the two database URLs
+
+The two URLs point to the same MySQL database but are used from different networks:
+
+| Variable | Used by | Correct host and port |
+|---|---|---|
+| `DATABASE_URL` | npm migration, seed, API and worker commands running on your computer | `localhost:3308` |
+| `DATABASE_INTERNAL_URL` | Docker containers | `mysql:3306` |
+
+Do not use `localhost` in `DATABASE_INTERNAL_URL`. Inside the API container, `localhost` means the API container itself, not MySQL.
+
+If the database password contains reserved URL characters, URL-encode it in both URLs. Examples: `@` becomes `%40`, `#` becomes `%23`, and `:` becomes `%3A`. The plain `MYSQL_PASSWORD` value is not URL-encoded.
+
+### 4. Build the containers and run migrations
+
+```bash
+docker compose --profile lite build
+docker compose --profile lite up migrate
+```
+
+The migration command should finish successfully and exit. MySQL data is stored in a Docker volume, so it remains after normal container restarts.
+
+### 5. Create the first tenant and dashboard administrator
+
+```bash
+docker compose --profile lite run --rm --no-deps \
+  api node packages/database/dist/seed.js
+```
+
+This uses these values from the root `.env`:
+
+- `SEED_TENANT_NAME`
+- `SEED_ADMIN_EMAIL`
+- `SEED_ADMIN_DISPLAY_NAME`
+- `SEED_ADMIN_PASSWORD`
+
+The seed command is safe to run again. It skips the administrator if the configured email already exists.
+
+### 6. Start the backend and frontend
+
+```bash
+docker compose --profile lite up -d api worker dashboard
+```
+
+Check container status:
+
+```bash
+docker compose --profile lite ps
+```
+
+The `api`, `worker`, `mysql`, `nats` and `dashboard` services should be running. The `migrate` service should show that it exited successfully.
+
+### 7. Check API readiness
+
+```bash
+curl http://localhost:4000/api/system/readiness
+```
+
+Expected response:
+
+```json
+{
+  "ready": true,
+  "checks": {
+    "mysql": "ok",
+    "nats": "ok"
+  }
+}
+```
+
+The simpler liveness endpoints are:
+
+```text
+http://localhost:4000/api/health
+http://localhost:4000/api/system/health
+```
+
+### 8. Open and sign in to the dashboard
+
+Open:
+
+```text
+http://localhost:5174
+```
+
+Sign in with the `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD` values from the root `.env`.
+
+### 9. Stop or restart the stack
+
+Stop the services without deleting data:
+
+```bash
+docker compose --profile lite down
+```
+
+Restart:
+
+```bash
+docker compose --profile lite up -d api worker dashboard
+```
+
+Do not add `-v` to `docker compose down` unless you intentionally want to delete the MySQL and NATS volumes.
+
+## Environment variables and configuration locations
+
+### Docker setup
+
+For Docker, place the shared values in:
+
+```text
+<repository-root>/.env
+```
+
+Docker Compose reads that file and passes the appropriate values to each container.
+
+### Non-Docker setup
+
+For services run directly through npm, use:
+
+| File | Values placed there |
+|---|---|
+| Root `.env` | Host `DATABASE_URL` and database seed values |
+| `apps/api/.env` | API port, MySQL URL, NATS URL, JWT secrets, dashboard origin and ingestion key |
+| `apps/worker/.env` | MySQL URL, NATS URL and paths to parser/rule configuration |
+| `apps/dashboard/.env` | Browser-visible API URL |
+
+Create them from the templates:
+
+```bash
+cp .env.example .env
 cp apps/api/.env.example apps/api/.env
 cp apps/worker/.env.example apps/worker/.env
 cp apps/dashboard/.env.example apps/dashboard/.env
 ```
 
-Then run these in separate terminals:
+### Important configuration values
+
+| Value | Docker location | Non-Docker location | Purpose |
+|---|---|---|---|
+| MySQL username/password/database | Root `.env` | MySQL server plus app environment files | Creates and connects to MySQL |
+| `DATABASE_URL` | Root `.env` | Root, API and worker environment files | MySQL connection URL |
+| `DATABASE_INTERNAL_URL` | Root `.env` | Not used | MySQL URL used inside Compose |
+| `INGEST_API_KEY` | Root `.env` | `apps/api/.env` | Authenticates incoming logs |
+| `JWT_ACCESS_SECRET` | Root `.env` | `apps/api/.env` and `apps/worker/.env` | Signs dashboard access tokens |
+| `JWT_REFRESH_SECRET` | Root `.env` | `apps/api/.env` and `apps/worker/.env` | Refresh-token configuration |
+| `CORS_ORIGINS` | Root `.env` | `apps/api/.env` | Browser origin allowed to call the API |
+| `VITE_API_URL` | Root `.env` | `apps/dashboard/.env` | API address used by the dashboard |
+| `NATS_URL` | Set by Compose | `apps/api/.env` and `apps/worker/.env` | API-to-worker transport |
+| Parser/rule file paths | Set by Compose | `apps/worker/.env` | Tells the worker where configuration files live |
+
+`VITE_API_URL` is exposed to browsers and must never contain a secret. `INGEST_API_KEY` must remain server-side.
+
+### Pipeline configuration files
+
+Change pipeline behavior in these files:
+
+| File | What to configure |
+|---|---|
+| `config/parsers.json` | Parser order and custom fields |
+| `config/normalization.json` | Canonical severity and outcome mapping |
+| `config/detection-rules.json` | Configurable detection rules |
+| `config/risk-scoring.json` | Risk score and alert thresholds |
+
+Restart the worker after changing these files:
+
+```bash
+docker compose --profile lite restart worker
+```
+
+## Run services without application containers
+
+Use this method when developing the API, worker or dashboard source code.
+
+### 1. Prepare the environment files
+
+Create the four environment files described above. For local services, use:
+
+```dotenv
+# apps/api/.env and apps/worker/.env
+DATABASE_URL=mysql://siem:your_password@localhost:3308/siem
+NATS_URL=nats://localhost:4222
+```
+
+Use this frontend value:
+
+```dotenv
+# apps/dashboard/.env
+VITE_API_URL=http://localhost:4000
+```
+
+The API must allow the Vite development origin:
+
+```dotenv
+# apps/api/.env
+FRONTEND_ORIGIN=http://localhost:5173
+CORS_ORIGINS=http://localhost:5173
+```
+
+### 2. Start MySQL and NATS
+
+```bash
+docker compose --profile lite up -d mysql nats
+```
+
+### 3. Install dependencies and build shared packages
+
+```bash
+npm ci
+npm run build:packages
+```
+
+Shared packages publish their runtime code under `dist`, so build them before starting the API or worker.
+
+### 4. Run the migration and seed
+
+```bash
+npm run db:migrate
+npm run db:seed
+```
+
+These commands read the root `.env`.
+
+### 5. Start each application
+
+Open three terminals in the repository root.
+
+Terminal 1 — API:
 
 ```bash
 npm run dev:api
+```
+
+Terminal 2 — worker:
+
+```bash
 npm run dev:worker
+```
+
+Terminal 3 — dashboard:
+
+```bash
 npm run dev:dashboard
 ```
 
-The worker example uses paths relative to `apps/worker`, so its four configuration paths point to `../../config`.
+Then open `http://localhost:5173`.
 
-## Production deployment
+## Connect any hosted backend
 
-Create a deployment environment from [`.env.example`](.env.example). At minimum, replace the database password, both JWT secrets, the ingest key, the dashboard origin, and the bootstrap administrator password. Production validation rejects known development database/JWT values, ingest keys shorter than 16 characters, missing ingest keys, and unsigned n8n delivery.
+Sentinel Flow uses a universal HTTPS ingestion contract, so the monitored application can run in any language and on
+any hosting platform. The dashboard includes guided setup for AWS, Azure, Google Cloud, Vercel, Render, Railway,
+Hostinger, DigitalOcean, VPS or dedicated servers, Docker or Kubernetes, and other providers. It generates tailored
+snippets for universal HTTP/cURL, Node.js/Express, Next.js, Python, Django/Flask, PHP, Laravel, Java, Spring Boot,
+C#/.NET, Go, and Ruby/Rails.
+
+The external application never connects to Sentinel Flow's MySQL database. Its backend sends selected JSON events to a
+unique HTTPS ingestion URL using a generated API key.
+
+### Easiest method: use the Connect Backend dashboard
+
+You do not need to edit Sentinel Flow backend files or create database records manually. Sign in to Sentinel Flow and open:
+
+```text
+Manage → Connect backend
+```
+
+The dashboard performs the complete connection setup:
+
+1. Select the backend's hosting provider.
+2. Select its programming language or framework.
+3. Enter the application's public URL.
+4. Select **Generate connection**.
+5. Copy the generated ingestion URL, API key, and source name into the backend host's environment settings.
+6. Copy the tailored helper and usage snippet into backend-only code.
+7. Restart or redeploy the backend and perform the instrumented action once.
+8. Return to Sentinel Flow and select **Test Connection**.
+9. Incoming events appear in real time beneath the connection setup and on **Live Logs**.
+
+Each connection receives a unique endpoint such as
+`https://siem-api.yourcompany.com/api/ingest/CONNECTION_ID` and a unique API key. Sentinel Flow stores only a secure
+hash of the key, so the complete secret is displayed only after creation or regeneration. Disconnecting a backend
+invalidates its key immediately. Regenerating a key also invalidates the previous key.
+
+Entering a public URL alone cannot read private server logs. The backend must deliberately send selected events using
+the generated snippet. This works regardless of provider because it is an ordinary outbound HTTPS request.
+
+### Where to place settings on each host
+
+| Hosting platform | Where the generated variables belong |
+|---|---|
+| AWS | Lambda/ECS/App Runner environment or Secrets Manager; on EC2 use the service environment |
+| Azure | App Service, Function, or Container App **Configuration** |
+| Google Cloud | Cloud Run/Functions/GKE variables or Secret Manager; on a VM use the service environment |
+| Vercel | Project **Settings → Environment Variables** |
+| Render | Web Service **Environment** |
+| Railway | Service **Variables** |
+| Hostinger | hPanel application settings or the VPS service environment file |
+| DigitalOcean | App Platform environment variables or the Droplet service environment |
+| VPS/dedicated server | A backend-only `.env` or systemd `EnvironmentFile` outside the public web directory |
+| Docker/Kubernetes | Container environment, Compose `env_file`, or a Kubernetes Secret |
+| Other providers | The host's server-side environment-variable or secret-manager screen |
+
+Never add the API key to client-side JavaScript, mobile application bundles, public HTML, or variable names beginning
+with `NEXT_PUBLIC_`, `VITE_`, `PUBLIC_`, or another framework-specific public prefix.
+
+### Beginner example: connect Wellnest on Vercel
+
+Suppose the live website is:
+
+```text
+https://wellnest-mu-ruby.vercel.app/
+```
+
+#### Step 1: create the connection
+
+1. Open the Sentinel Flow dashboard.
+2. Select **Connect backend** from the left navigation.
+3. Choose **Vercel** and **Next.js** (or the actual Wellnest backend runtime).
+4. Enter `https://wellnest-mu-ruby.vercel.app/`.
+5. Select **Generate connection**.
+6. Keep the page open because the complete key is shown only once.
+
+The page generates values similar to:
 
 ```dotenv
-NODE_ENV=production
-MYSQL_USER=sentinel
-MYSQL_PASSWORD=CHANGE_ME_LONG_RANDOM_DATABASE_PASSWORD
-MYSQL_ROOT_PASSWORD=CHANGE_ME_DIFFERENT_LONG_RANDOM_ROOT_PASSWORD
-MYSQL_DATABASE=sentinel_flow
-MYSQL_PORT=3308
-DATABASE_URL=mysql://sentinel:CHANGE_ME_URL_ENCODED_DATABASE_PASSWORD@127.0.0.1:3308/sentinel_flow
-DATABASE_INTERNAL_URL=mysql://sentinel:CHANGE_ME_URL_ENCODED_DATABASE_PASSWORD@mysql:3306/sentinel_flow
-JWT_ACCESS_SECRET=CHANGE_ME_WITH_AT_LEAST_32_RANDOM_CHARACTERS
-JWT_REFRESH_SECRET=CHANGE_ME_WITH_ANOTHER_32_RANDOM_CHARACTERS
-INGEST_API_KEY=CHANGE_ME_WITH_A_RANDOM_INGEST_KEY
-SEED_TENANT_NAME=production
-SEED_ADMIN_EMAIL=soc-admin@example.com
-SEED_ADMIN_PASSWORD=CHANGE_ME_WITH_A_STRONG_ADMIN_PASSWORD
-CORS_ORIGINS=https://sentinel.example.com
+SENTINEL_FLOW_INGEST_URL=https://siem-api.yourcompany.com/api/ingest/GENERATED_CONNECTION_ID
+SENTINEL_FLOW_API_KEY=sf_live_generated_secret_value
+SENTINEL_FLOW_SOURCE=wellnest-mu-ruby.vercel.app
 ```
 
-Deploy behind a TLS reverse proxy or load balancer. Keep MySQL and NATS on private networks, persist their data volumes, enable automated MySQL backups, and provide NATS credentials for deployments whose network boundary is not fully trusted. Build immutable images and mount reviewed configuration files read-only, as the Compose worker does. The company website should send logs through the authenticated HTTP endpoint; it does not need direct database access.
+`SENTINEL_FLOW_INGEST_URL` is generated for this connection and must use the public HTTPS address of the Sentinel Flow
+API. A live Vercel deployment—or any other remotely hosted backend—cannot send logs to `http://localhost:4000`.
 
-Run the migration as a one-shot release step, bootstrap the tenant once, and then start the services:
+#### Step 2: add the variables to Wellnest
 
-```bash
-docker compose --env-file .env.production --profile lite build
-docker compose --env-file .env.production --profile lite up migrate
-docker compose --env-file .env.production --profile lite run --rm --no-deps \
-  api node packages/database/dist/seed.js
-docker compose --env-file .env.production --profile lite up -d api worker dashboard
+In the Wellnest Vercel project, add the three generated values as server environment variables. Add them to the Production environment and redeploy Wellnest.
+
+Do not name the secret `NEXT_PUBLIC_SENTINEL_FLOW_API_KEY`, `VITE_SENTINEL_FLOW_API_KEY` or anything else that exposes it to browser code.
+
+#### Step 3: add the generated helper
+
+In the Wellnest source repository:
+
+1. Create `src/lib/sentinel-flow.ts`.
+2. Copy the helper displayed by Sentinel Flow into that file.
+3. Keep the file server-side.
+
+The helper sends JSON to the connection's unique endpoint:
+
+```http
+POST https://siem-api.yourcompany.com/api/ingest/GENERATED_CONNECTION_ID
+content-type: application/json
+x-api-key: sf_live_generated_secret_value
 ```
 
-For multiple replicas, run one migration job, keep the NATS durable consumer name stable, and deploy the API and worker images from the same release so schema and payload versions remain aligned.
+#### Step 4: call it from signup or login
 
-## Connect a website or application
+Open the server-side route that creates the user or verifies the login. Import the helper and call it after the operation:
 
-Send logs to one of these endpoints:
+```ts
+import { sendToSentinelFlow } from "@/lib/sentinel-flow";
 
-| Method | Endpoint | Description |
-|---|---|---|
-| `POST` | `/api/logs` | One log object, raw JSON string, or ingest envelope |
-| `POST` | `/api/logs/bulk` | Array of 1–`INGEST_MAX_BATCH_SIZE` items |
+await sendToSentinelFlow({
+  eventType: "account",
+  action: "signup",
+  outcome: "success",
+  severity: "informational",
+  user: createdUser.id,
+  sourceIp: clientIp,
+  method: "POST",
+  url: "/signup",
+  statusCode: 201,
+  message: "New account registration completed"
+}).catch((error) => {
+  console.error("Sentinel Flow log delivery failed", error);
+});
+```
 
-Authentication uses the header named by `INGEST_API_KEY_HEADER`, which defaults to `x-api-key`. Set one key with `INGEST_API_KEY`, or use comma-separated `INGEST_API_KEYS` during key rotation. Keys are compared using timing-safe equality and are never accepted in query parameters.
+Place this in a Next.js route handler, server action, Express controller or other backend handler. Do not place it in the signup React component.
 
-Optional metadata can be supplied by an envelope or configured headers:
+#### Step 5: verify the connection
 
-| Metadata | Default header | Fallback |
-|---|---|---|
-| Source | `x-log-source` | `INGEST_DEFAULT_SOURCE` |
-| Source type | `x-log-source-type` | `INGEST_DEFAULT_SOURCE_TYPE` |
-| Integration | `x-log-integration` | `INGEST_DEFAULT_INTEGRATION` |
-| Parser override | `x-log-parser` | Automatic selection |
-| Tenant | `x-tenant-id` | `DEFAULT_TENANT_ID` |
-| Idempotency/request ID | `x-request-id` | Generated UUID |
+1. Redeploy Wellnest.
+2. Complete one test signup or login at `https://wellnest-mu-ruby.vercel.app/`.
+3. Wait a few seconds.
+4. Return to **Connect backend** in Sentinel Flow.
+5. Select the Wellnest connection.
+6. Select **Test Connection**.
 
-Reuse a stable `x-request-id` when retrying a request. It becomes the JetStream message ID, so broker-level retries are deduplicated. The canonical fingerprint also prevents the same tenant/event from being stored twice.
+The status changes to **Connected** after Sentinel Flow has received and stored a real event. The event then appears in:
 
-### Accepted payloads
+- The **Incoming backend logs** panel on the connection page
+- The main **Live Logs** page
+- MySQL's `events` table
+- The **Alerts** page if it matches a detection rule
 
-A direct structured log:
+If the test remains disconnected, expand **Connection not working?** on the page. Confirm that Wellnest was redeployed, the code runs on the backend, the generated key is unchanged, and the Sentinel Flow API URL is public.
 
-```json
-{
-  "timestamp": "2026-07-22T09:30:00.000Z",
-  "source": "identity-api",
-  "severity": "error",
-  "eventType": "authentication",
-  "action": "login",
-  "outcome": "failure",
-  "user": "admin",
-  "sourceIp": "203.0.113.25",
-  "message": "Failed login for admin"
+### Connection requirements
+
+You need:
+
+1. Access to the external application's backend code or server log handler.
+2. A Sentinel Flow API URL reachable from that backend.
+3. The same ingestion key configured on both systems.
+4. Server-side environment variable support on the website host.
+5. A list of security and operational events the website should send.
+
+For a live website, `http://localhost:4000` will not work. Deploy the Sentinel Flow API to a reachable HTTPS address such as:
+
+```text
+https://siem-api.example.com
+```
+
+The monitored application does not need MySQL credentials and must never connect directly to the Sentinel Flow database.
+
+### Manual setup without the dashboard
+
+The dashboard is recommended because it creates scoped credentials and generates language-specific code. Administrators
+can also use the global ingestion endpoint manually when `INGEST_API_KEY` or `INGEST_API_KEYS` is configured.
+
+#### 1. Add variables to the external backend
+
+Add these values to the website's server-side environment:
+
+```dotenv
+SENTINEL_FLOW_INGEST_URL=https://siem-api.example.com/api/logs
+SENTINEL_FLOW_API_KEY=the_same_value_as_sentinel_flow_INGEST_API_KEY
+SENTINEL_FLOW_SOURCE=application-production
+```
+
+On a hosted application, add them through the hosting provider's server environment settings and redeploy the website.
+
+Do not use public variable prefixes such as `VITE_`, `NEXT_PUBLIC_` or `PUBLIC_` for the API key.
+
+#### 2. Add a server-side sender
+
+For Node.js 22, create a backend-only module such as `src/lib/sentinel-flow.ts` in the external website:
+
+```ts
+export interface SecurityEvent {
+  eventType: string;
+  action: string;
+  outcome: "success" | "failure" | "unknown";
+  severity: "informational" | "low" | "medium" | "high" | "critical";
+  message: string;
+  user?: string;
+  sourceIp?: string;
+  method?: string;
+  url?: string;
+  statusCode?: number;
+  tags?: string[];
 }
-```
 
-An envelope is useful when transport metadata must be separate from the raw event:
+export async function sendSecurityEvent(event: SecurityEvent): Promise<void> {
+  const ingestUrl = process.env.SENTINEL_FLOW_INGEST_URL;
+  const apiKey = process.env.SENTINEL_FLOW_API_KEY;
 
-```json
-{
-  "source": "identity-api",
-  "sourceType": "application",
-  "integration": "website-json",
-  "parserOverride": "application-json",
-  "payload": {
-    "time": "2026-07-22T09:30:00.000Z",
-    "level": "error",
-    "event": { "type": "authentication", "outcome": "failure" },
-    "user": { "name": "admin" },
-    "source": { "ip": "203.0.113.25" },
-    "message": "Failed login for admin"
+  if (!ingestUrl || !apiKey) {
+    throw new Error("Sentinel Flow environment variables are missing");
+  }
+
+  const response = await fetch(ingestUrl, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-api-key": apiKey
+    },
+    body: JSON.stringify({
+      timestamp: new Date().toISOString(),
+      source: process.env.SENTINEL_FLOW_SOURCE ?? "external-website",
+      service: "website-backend",
+      environment: process.env.NODE_ENV ?? "production",
+      ...event
+    }),
+    signal: AbortSignal.timeout(5000)
+  });
+
+  if (response.status !== 202) {
+    const responseBody = await response.text();
+    throw new Error(
+      `Sentinel Flow rejected the event: ${response.status} ${responseBody}`
+    );
   }
 }
 ```
 
-The API also accepts a JSON string containing a syslog, Linux auth, Nginx access, or generic key/value line. Request bodies are limited by `INGEST_BODY_LIMIT`; individual raw strings are limited to 65,536 characters.
+Call this module only from an API route, server action, controller or other backend code. Calling it from a React component would expose the ingestion key.
 
-### curl example
+#### 3. Send useful events
+
+Send structured events for:
+
+- Successful and failed signups
+- Successful and failed logins
+- Password-reset requests
+- Password, email, role or permission changes
+- Admin actions
+- Access-denied responses
+- Server errors
+- Sensitive record access
+- Configuration changes
+
+Example failed login:
+
+```ts
+try {
+  await sendSecurityEvent({
+    eventType: "authentication",
+    action: "login",
+    outcome: "failure",
+    severity: "medium",
+    user: attemptedAccountId,
+    sourceIp: clientIp,
+    method: "POST",
+    url: "/login",
+    statusCode: 401,
+    message: "Application login failed",
+    tags: ["authentication"]
+  });
+} catch (error) {
+  console.error("Could not send the security event", error);
+}
+```
+
+Example successful signup:
+
+```ts
+try {
+  await sendSecurityEvent({
+    eventType: "account",
+    action: "signup",
+    outcome: "success",
+    severity: "informational",
+    user: createdUser.id,
+    sourceIp: clientIp,
+    method: "POST",
+    url: "/signup",
+    statusCode: 201,
+    message: "New account registration completed",
+    tags: ["account", "signup"]
+  });
+} catch (error) {
+  console.error("Could not send the security event", error);
+}
+```
+
+Send the event after the website operation has completed. Decide whether a logging failure should be retried, but do not normally fail a valid customer login or signup solely because the SIEM is temporarily unavailable.
+
+#### 4. Use the supported HTTP contract
+
+| Method | Endpoint | Request body | Success response |
+|---|---|---|---|
+| `POST` | `/api/ingest/:connectionId` | One JSON event using that connection's generated key | HTTP `202`, `{"accepted":true}` |
+| `POST` | `/api/ingest/:connectionId/bulk` | An array or one JSON event using that connection's key | HTTP `202`, `{"accepted":<count>}` |
+| `POST` | `/api/logs` | One JSON event | HTTP `202`, `{"accepted":true}` |
+| `POST` | `/api/logs/bulk` | An array or one JSON event | HTTP `202`, `{"accepted":<count>}` |
+
+The bulk endpoint processes up to 1,000 items per request in the current API implementation.
+
+The default authentication header is:
+
+```http
+x-api-key: your-ingestion-key
+```
+
+Dashboard-created keys are accepted only by their matching unique endpoint (and the backwards-compatible global
+endpoint). Administrator-configured `INGEST_API_KEY`/`INGEST_API_KEYS` values are accepted by `/api/logs`. The header
+name comes from `INGEST_API_KEY_HEADER` and defaults to `x-api-key`; generated snippets automatically use the configured
+name.
+
+### Recommended event fields
+
+| Field | Example | Why it matters |
+|---|---|---|
+| `timestamp` | `2026-07-24T10:15:00.000Z` | Orders events correctly |
+| `source` | `wellnest-production` | Identifies the connected website |
+| `severity` | `medium` | Supplies initial severity |
+| `eventType` | `authentication` | Allows rules to categorize the event |
+| `action` | `login` | Describes the activity |
+| `outcome` | `failure` | Allows success/failure detection |
+| `sourceIp` | `203.0.113.20` | Enables IP-based detection |
+| `user` | `user-1234` | Enables account-based detection |
+| `message` | `Application login failed` | Gives analysts readable context |
+| `method` | `POST` | Preserves HTTP context |
+| `url` | `/login` | Identifies the application route |
+| `statusCode` | `401` | Preserves the response status |
+| `tags` | `["authentication"]` | Improves filtering |
+
+Do not send passwords, cookies, session tokens, authorization headers, secret keys, password-reset tokens, complete payment data or unnecessary personal information.
+
+## Test ingestion manually
+
+### Send one event
+
+Replace the URL and key if Sentinel Flow is deployed remotely:
 
 ```bash
-curl --request POST http://localhost:4000/api/logs \
+curl -i --request POST http://localhost:4000/api/logs \
   --header 'content-type: application/json' \
-  --header "x-api-key: $INGEST_API_KEY" \
-  --header 'x-request-id: identity-api-20260722-000001' \
+  --header 'x-api-key: YOUR_INGEST_API_KEY' \
   --data '{
-    "timestamp":"2026-07-22T09:30:00.000Z",
-    "source":"identity-api",
-    "severity":"error",
-    "eventType":"authentication",
-    "outcome":"failure",
-    "user":"admin",
-    "sourceIp":"203.0.113.25",
-    "message":"Failed login for admin"
+    "timestamp": "2026-07-24T10:15:00.000Z",
+    "source": "manual-test",
+    "service": "website-backend",
+    "environment": "development",
+    "severity": "medium",
+    "eventType": "authentication",
+    "action": "login",
+    "outcome": "failure",
+    "sourceIp": "203.0.113.20",
+    "user": "test-user",
+    "method": "POST",
+    "url": "/login",
+    "statusCode": 401,
+    "message": "Manual failed-login test"
   }'
+```
+
+Expected result:
+
+```http
+HTTP/1.1 202 Accepted
+```
+
+```json
+{"accepted":true}
+```
+
+`202` means NATS accepted the raw event. The worker still needs to parse and store it asynchronously, which normally takes only a short time.
+
+### Send a bulk request
+
+```bash
+curl -i --request POST http://localhost:4000/api/logs/bulk \
+  --header 'content-type: application/json' \
+  --header 'x-api-key: YOUR_INGEST_API_KEY' \
+  --data '[
+    {
+      "timestamp": "2026-07-24T10:16:00.000Z",
+      "source": "manual-test",
+      "severity": "informational",
+      "eventType": "account",
+      "action": "signup",
+      "outcome": "success",
+      "message": "Bulk test event one"
+    },
+    {
+      "timestamp": "2026-07-24T10:16:01.000Z",
+      "source": "manual-test",
+      "severity": "medium",
+      "eventType": "authentication",
+      "action": "login",
+      "outcome": "failure",
+      "sourceIp": "203.0.113.20",
+      "message": "Bulk test event two"
+    }
+  ]'
 ```
 
 Expected response:
 
-```http
-HTTP/1.1 202 Accepted
-content-type: application/json
-
-{"status":"accepted","accepted":1,"requestId":"identity-api-20260722-000001"}
+```json
+{"accepted":2}
 ```
 
-`202` means the raw message is durable, not that asynchronous detection has finished. Invalid JSON/schema returns `400`, an invalid key returns `401`, and unavailable infrastructure returns `500` without exposing internal error details.
+### Generate a detection alert
 
-### Application example
-
-```js
-const event = {
-  timestamp: new Date().toISOString(),
-  source: 'checkout-api',
-  severity: 'warning',
-  eventType: 'configuration',
-  action: 'configuration-change',
-  user: 'release-bot',
-  message: 'Payment routing policy changed'
-};
-
-const response = await fetch('https://sentinel.example.com/api/logs', {
-  method: 'POST',
-  headers: {
-    'content-type': 'application/json',
-    'x-api-key': process.env.SENTINEL_FLOW_API_KEY,
-    'x-request-id': crypto.randomUUID()
-  },
-  body: JSON.stringify(event)
-});
-
-if (!response.ok) throw new Error(`Sentinel Flow rejected the log: ${response.status}`);
-```
-
-Keep the API key server-side. A public browser application must send logs through its own backend; embedding the key in frontend JavaScript exposes it to every visitor.
-
-## Parsing and canonical normalization
-
-Parser selection follows `config/parsers.json`. Specific built-ins run before general parsers, and `fallback-text` must remain last. A custom mapping parser can read nested paths, regex capture groups, constants, and convert values to `string`, `number`, or `stringArray`.
-
-Example custom parser:
+The built-in brute-force rule requires five failed authentication events for the same source IP or user within five minutes. Send five events with:
 
 ```json
 {
-  "name": "checkout-json",
-  "version": "1.0.0",
-  "match": {
-    "inputType": "object",
-    "integrations": ["checkout"],
-    "requiredPaths": ["log.message"]
-  },
-  "fields": {
-    "timestamp": { "paths": ["time"] },
-    "message": { "paths": ["log.message"] },
-    "user": { "paths": ["actor.name"] },
-    "sourceIp": { "paths": ["client.address"] },
-    "statusCode": { "paths": ["response.status"], "type": "number" }
-  }
+  "eventType": "authentication",
+  "outcome": "failure",
+  "sourceIp": "203.0.113.20"
 }
 ```
 
-Add its name to the top-level parser `order` array. Restart the worker after changing parser or normalization files.
+Use a different timestamp for each event. The fifth stored event should produce an alert.
 
-Every accepted input becomes the versioned canonical document below (example abbreviated only where arrays are empty):
+## View logs and alerts
 
-```json
-{
-  "schemaVersion": "1.0.0",
-  "id": "1ea8570d-9f5e-45cc-8dd9-4eeb67653d18",
-  "fingerprint": "sha256:generated-value",
-  "timestamp": "2026-07-22T09:30:00.000Z",
-  "receivedAt": "2026-07-22T09:30:00.125Z",
-  "processedAt": "2026-07-22T09:30:00.126Z",
-  "tenantId": "default",
-  "organizationId": "default",
-  "source": "identity-api",
-  "sourceType": "application",
-  "collector": null,
-  "integration": "http-json",
-  "parser": { "name": "application-json", "version": "1.0.0" },
-  "host": { "id": null, "name": null, "ip": [], "criticality": null, "publicFacing": false },
-  "user": { "id": null, "name": "admin", "domain": null, "privileged": false },
-  "network": { "sourceIp": "203.0.113.25", "sourcePort": null, "destinationIp": null, "destinationPort": null, "protocol": null, "direction": null },
-  "http": { "method": null, "url": null, "path": null, "statusCode": null, "userAgent": null },
-  "process": { "name": null, "path": null, "pid": null, "parentName": null, "commandLine": null, "hash": null },
-  "event": { "category": "authentication", "type": "authentication", "action": null, "outcome": "failure", "code": null, "severity": "high", "riskScore": 55 },
-  "message": "Failed login for admin",
-  "rawMessage": "{...}",
-  "geo": { "country": null, "region": null, "city": null, "latitude": null, "longitude": null },
-  "threat": { "reputation": "unknown", "confidence": 0, "matches": [] },
-  "mitre": { "tactics": [], "techniques": [] },
-  "security": { "redacted": false, "redactedFields": [] },
-  "labels": {},
-  "tags": [],
-  "traceId": null,
-  "requestId": "identity-api-20260722-000001"
-}
+### Dashboard
+
+1. Open `http://localhost:5174` for Docker or `http://localhost:5173` for Vite.
+2. Sign in with the seeded administrator account.
+3. Open **Live Logs**.
+4. Search for the `source` value used in the test, such as `manual-test`.
+5. Open **Alerts** to see detections.
+
+New events are also pushed to the dashboard over Socket.IO while the dashboard is open.
+
+### API
+
+For local testing, view recent records:
+
+```bash
+curl 'http://localhost:4000/api/logs?limit=20'
+curl 'http://localhost:4000/api/alerts?limit=20'
 ```
 
-The complete required shape is enforced by `packages/event-schema`. Severity aliases, numeric boundaries, outcome aliases, default severity, and schema version come from `config/normalization.json`.
+These legacy dashboard routes are currently unauthenticated. Keep them private in production or protect them at a reverse proxy/API gateway.
 
-## Declarative detection rules
+### MySQL
 
-Rules in `config/detection-rules.json` contain metadata, predicates, thresholds, risk weight, grouping, suppression, and analyst-facing templates. Supported condition operators are `equals`, `notEquals`, `contains`, `regex`, `in`, `exists`, `gte`, and `lte`. Match blocks support `all` and `any`.
+Open a MySQL shell inside the container:
 
-Example threshold rule:
-
-```json
-{
-  "id": "AUTH-FAILED-THRESHOLD-001",
-  "version": 1,
-  "enabled": true,
-  "name": "Repeated failed authentication",
-  "description": "Repeated failures for one source.",
-  "severity": "critical",
-  "confidence": 90,
-  "riskWeight": 12,
-  "requiredDataSources": ["application-auth"],
-  "mitreTactics": ["Credential Access"],
-  "mitreTechniques": ["T1110"],
-  "groupingFields": ["network.sourceIp", "user.name"],
-  "suppressionWindowSeconds": 120,
-  "falsePositiveGuidance": "Check for stale automation credentials.",
-  "recommendedAction": "Block or rate-limit the source and review targeted accounts.",
-  "match": {
-    "all": [
-      { "field": "event.type", "operator": "equals", "value": "authentication" },
-      { "field": "event.outcome", "operator": "equals", "value": "failure" }
-    ]
-  },
-  "threshold": {
-    "count": 5,
-    "windowSeconds": 300,
-    "groupBy": ["network.sourceIp"]
-  },
-  "titleTemplate": "Repeated failed authentication",
-  "explanationTemplate": "{{count}} failures from {{network.sourceIp}} in {{windowSeconds}} seconds."
-}
+```bash
+docker compose exec mysql sh -lc \
+  'mysql -u"$MYSQL_USER" -p"$MYSQL_PASSWORD" "$MYSQL_DATABASE"'
 ```
 
-The shipped configuration also demonstrates privilege escalation, web injection, non-critical configuration changes, and routine informational activity. Optional Sigma loading is controlled with `ENABLE_SIGMA_RULES`; legacy code-defined rules are disabled by default with `ENABLE_BUILTIN_RULES=false`.
+Useful queries:
 
-## Risk scoring and four-tier classification
-
-For a fired rule, Sentinel Flow computes:
-
-```text
-raw = severity base
-    + asset criticality bonus
-    + privileged-user bonus
-    + bounded threat-confidence bonus
-    + public-facing bonus
-    + bounded event-frequency bonus
-    + multi-stage correlation bonus
-    + (rule riskWeight × ruleRiskWeightMultiplier)
-
-risk = round(clamp(raw, minimum, maximum) × rule confidence / 100)
+```sql
+SELECT
+  timestamp,
+  source,
+  severity,
+  event_type,
+  event_action,
+  event_outcome,
+  source_ip,
+  user_name,
+  message
+FROM events
+ORDER BY timestamp DESC
+LIMIT 20;
 ```
 
-Every number in that formula is in `config/risk-scoring.json`. The default classifications are:
-
-| Classification | Score | Creates alert | Stored alert severity | Meaning |
-|---|---:|---|---|---|
-| Critical | 75–100 | Yes | Critical | Immediate action; examples include a failed-authentication threshold or privilege escalation |
-| Non-critical | 40–74 | Yes | Medium | Investigate; examples include unusual traffic or configuration changes |
-| Normal | 20–39 | No | Low if enabled later | Expected or low-risk activity retained as a scored event |
-| Informational | 0–19 | No | Informational if enabled later | Audit context such as routine rotation, scheduled tasks, or health checks |
-
-Classification names, minimum scores, whether an alert is created, and the resulting alert severity are all configurable. Canonical event severity and alert classification are intentionally separate: severity is source/rule context, while classification is the outcome of the complete risk calculation.
-
-## Socket.IO alerts
-
-Connect a Socket.IO client to the API origin. Event names are configured with `SOCKET_READY_EVENT`, `SOCKET_LOG_EVENT`, and `SOCKET_ALERT_EVENT`.
-
-```js
-import { io } from 'socket.io-client';
-
-const socket = io('https://sentinel.example.com');
-socket.on('alert:new', (alert) => {
-  console.log(alert.classification, alert.riskScore, alert.title);
-});
+```sql
+SELECT
+  created_at,
+  title,
+  severity,
+  risk_score,
+  status,
+  source_ip,
+  user_name
+FROM alerts
+ORDER BY created_at DESC
+LIMIT 20;
 ```
 
-Example alert payload:
+Check events that could not be processed:
 
-```json
-{
-  "id": "dd6c09a8-7056-4eaf-bf41-33caecac511e",
-  "createdAt": "2026-07-22T09:31:04.000Z",
-  "updatedAt": "2026-07-22T09:31:04.000Z",
-  "ruleId": "AUTH-FAILED-THRESHOLD-001",
-  "title": "Repeated failed authentication",
-  "description": "5 failed authentication events were observed for 203.0.113.25 within 300 seconds.",
-  "severity": "critical",
-  "status": "open",
-  "riskScore": 80,
-  "classification": "critical",
-  "mitreTactics": ["Credential Access"],
-  "mitreTechniques": ["T1110"],
-  "eventIds": [],
-  "sourceIp": "203.0.113.25",
-  "user": "admin",
-  "count": 5,
-  "sourceEvent": {
-    "id": "72f39f07-988b-49eb-aed0-bb605658aafd",
-    "source": "identity-api",
-    "sourceType": "application",
-    "timestamp": "2026-07-22T09:31:03.000Z",
-    "requestId": "identity-api-20260722-000005",
-    "riskScore": 85
-  },
-  "rule": {
-    "id": "AUTH-FAILED-THRESHOLD-001",
-    "version": 1,
-    "severity": "critical",
-    "confidence": 90,
-    "riskWeight": 12
-  }
-}
+```sql
+SELECT stage, reason, created_at
+FROM dead_letter_events
+ORDER BY created_at DESC
+LIMIT 20;
 ```
 
-Socket delivery is real-time and ephemeral; MySQL remains the source of truth for reconnecting clients.
+Exit the MySQL shell with:
 
-## n8n automation
+```sql
+exit
+```
 
-Create an n8n Webhook node that accepts `POST`, activate the workflow, and configure a URL reachable from the API container:
+### Container logs
+
+Follow API and worker output:
+
+```bash
+docker compose logs -f api worker
+```
+
+Inspect one service:
+
+```bash
+docker compose logs --tail=200 api
+docker compose logs --tail=200 worker
+docker compose logs --tail=200 mysql
+docker compose logs --tail=200 nats
+```
+
+## Production deployment notes
+
+For a live website integration:
+
+1. Deploy the API, worker, MySQL and NATS together or on mutually reachable private networks.
+2. Give the API a public HTTPS hostname.
+3. Keep MySQL and NATS private.
+4. Configure persistent storage and MySQL backups.
+5. Use unique production database passwords, JWT secrets and ingestion keys.
+6. Set `CORS_ORIGINS` to the deployed dashboard origin.
+7. Set `VITE_API_URL` to the public API origin before building the dashboard.
+8. Use the dashboard-generated `SENTINEL_FLOW_INGEST_URL`, which contains the public API origin and connection ID.
+9. Allow the monitored backend to make outbound HTTPS requests to `POST /api/ingest/:connectionId`.
+10. Protect all dashboard and read routes with authentication or a private network.
+
+Important current security boundary:
+
+- `POST /api/ingest/:connectionId` and its bulk variant require the API key generated for that exact connection.
+- `POST /api/logs` and `POST /api/logs/bulk` require a valid global or dashboard-generated ingestion key.
+- Some legacy read, report, mutation and test routes are not protected by the ingest key.
+- `POST /api/test/generate` should be blocked in production.
+- CORS does not secure server-to-server endpoints.
+
+A production reverse proxy or API gateway should expose only the required ingestion routes to external websites and keep dashboard/read routes authenticated or private.
+
+When `VITE_API_URL` changes in Docker, rebuild the dashboard because Vite embeds it at build time:
+
+```bash
+docker compose --profile lite up --build -d dashboard
+```
+
+## Troubleshooting
+
+### Docker reports that `CORS_ORIGINS` is missing
+
+Add this to the root `.env`:
 
 ```dotenv
-N8N_ENABLED=true
-N8N_ALERT_WEBHOOK_URL=http://n8n:5678/webhook/sentinel-alert
-N8N_WEBHOOK_SECRET=a-long-random-shared-secret
-N8N_WEBHOOK_SECRET_HEADER=x-sentinel-signature
+CORS_ORIGINS=http://localhost:5174
 ```
 
-Start the automation profile with `docker compose --profile lite --profile automation up -d`.
+For a deployed dashboard, use its exact HTTPS origin without a path.
 
-Sentinel Flow sends the same alert contract inside this versioned envelope:
+### API readiness reports `mysql: error`
 
-```json
-{
-  "schemaVersion": "1.0.0",
-  "type": "sentinel.alert.created",
-  "emittedAt": "2026-07-22T09:31:04.050Z",
-  "alert": {
-    "id": "dd6c09a8-7056-4eaf-bf41-33caecac511e",
-    "classification": "critical",
-    "riskScore": 80,
-    "ruleId": "AUTH-FAILED-THRESHOLD-001",
-    "sourceIp": "203.0.113.25"
-  }
-}
+Check:
+
+```bash
+docker compose ps
+docker compose logs --tail=200 mysql api
 ```
 
-When a secret is configured, the selected header contains `sha256=<hex HMAC-SHA256 of the exact raw request body>`. Verify that signature before performing an action. Non-2xx responses and network failures use configured timeout, retry count, and exponential delay. Exhausted delivery causes the durable NATS alert message to be redelivered; n8n workflows should therefore use `alert.id` as their idempotency key.
+Confirm:
 
-## Validation
+- `MYSQL_USER`, `MYSQL_PASSWORD` and `MYSQL_DATABASE` match both database URLs.
+- `DATABASE_URL` uses `localhost:3308`.
+- `DATABASE_INTERNAL_URL` uses `mysql:3306`.
+- Special password characters are URL-encoded in connection URLs.
+- The migration completed successfully.
 
-Run the complete static and automated suite:
+Rerun the migration:
+
+```bash
+docker compose --profile lite up migrate
+```
+
+### API readiness reports `nats: error`
+
+Check:
+
+```bash
+docker compose ps nats
+docker compose logs --tail=200 nats api worker
+```
+
+For Docker, the API and worker must use `nats://nats:4222`. For host processes, use `nats://localhost:4222`.
+
+### Ingestion returns `401 Invalid or missing x-api-key`
+
+The request must contain:
+
+```http
+x-api-key: exact global or dashboard-generated ingestion key
+```
+
+Check for extra spaces, quotes, a regenerated key, a disconnected website or using a different environment. Restart the API after changing a global environment key; dashboard-generated keys take effect immediately.
+
+### Ingestion returns `202` but no log appears
+
+`202` confirms API-to-NATS publication, not database storage.
+
+Check:
+
+```bash
+docker compose ps worker nats mysql
+docker compose logs --tail=200 worker
+```
+
+Then query `dead_letter_events`. Common causes are:
+
+- The worker is not running.
+- The worker cannot reach NATS or MySQL.
+- A parser or normalization configuration file is invalid.
+- The event is identical to an already stored event and is deduplicated.
+
+### Logs appear but no alert is created
+
+Alerts require a detection rule match. For the brute-force test, send at least five events within five minutes with:
+
+- `eventType` equal to `authentication`
+- `outcome` equal to `failure`
+- The same `sourceIp` or `user`
+- Different timestamps
+
+Also inspect worker logs and the rule configuration.
+
+### The live website cannot connect to Sentinel Flow
+
+A deployed website cannot call an API at `localhost`. Use a public HTTPS API hostname or a private network reachable from the website backend.
+
+Verify from the website's server environment, not only from your laptop:
+
+```bash
+curl https://siem-api.example.com/api/system/readiness
+```
+
+Check DNS, TLS certificates, firewall rules and the website's server environment variables.
+
+### Browser reports a CORS error while sending logs
+
+Do not send authenticated SIEM events directly from browser code. Move the request to the website backend so the ingestion key remains secret.
+
+For the Sentinel Flow dashboard itself, make sure `CORS_ORIGINS` exactly matches the origin in the browser address bar.
+
+### Dashboard cannot reach the API
+
+Check `VITE_API_URL`:
+
+- Docker: root `.env`
+- Vite development: `apps/dashboard/.env`
+
+Restart Vite after editing its environment file. Rebuild the Docker dashboard after editing the root value.
+
+### Dashboard login fails
+
+Confirm the email and password match the seed values. Check whether the user exists:
+
+```bash
+docker compose exec mysql sh -lc \
+  'mysql -u"$MYSQL_USER" -p"$MYSQL_PASSWORD" "$MYSQL_DATABASE" -e "SELECT email, active, failed_login_attempts, locked_until FROM users;"'
+```
+
+If the user was never created, rerun the seed command. Repeated incorrect passwords can lock an account temporarily.
+
+### A port is already in use
+
+The defaults are:
+
+| Port | Service |
+|---:|---|
+| `4000` | API |
+| `5173` | Vite dashboard |
+| `5174` | Docker dashboard |
+| `3308` | MySQL on the host |
+| `4222` | NATS client |
+| `8222` | NATS monitoring |
+
+Stop the conflicting program or change the corresponding environment/Compose port mapping. If `MYSQL_PORT` changes, update the host `DATABASE_URL` as well.
+
+### Clean rebuild
+
+Rebuild application containers without deleting stored data:
+
+```bash
+docker compose --profile lite build --no-cache api worker dashboard
+docker compose --profile lite up -d api worker dashboard
+```
+
+Use volume deletion only when you intentionally want a completely empty database:
+
+```bash
+docker compose --profile lite down -v
+```
+
+This permanently deletes local MySQL, NATS and archive volumes.
+
+## Validation commands
+
+After changing the code or configuration, run:
 
 ```bash
 npm run build
 npm run typecheck
 npm test
 docker compose config
-```
-
-For an end-to-end check, send five failed-authentication events with distinct timestamps/request IDs from one source IP within five minutes. The fifth event should produce a critical alert in MySQL, the dashboard, Socket.IO, and n8n when enabled.
-
-## Relevant structure
-
-```text
-apps/api/                    HTTP ingestion, Socket.IO, n8n delivery
-apps/worker/                 Durable parse → normalize → detect → alert pipeline
-packages/event-schema/       Raw and canonical schemas
-packages/parsers/            Built-in and configurable parsers
-packages/normalization/      Configurable canonical mapping
-packages/detection-engine/   Declarative rules and risk scoring
-packages/broker/             NATS JetStream durability and retry
-packages/database/           MySQL schema, migrations, bootstrap
-config/                      Runtime parser, normalization, rule, and risk files
 ```

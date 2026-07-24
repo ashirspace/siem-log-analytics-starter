@@ -4,7 +4,7 @@ import { loadConfig } from '@siem/config';
 import { createLogger } from '@siem/logger';
 import { NatsBroker, subjects } from '@siem/broker';
 import { getDb, schema } from '@siem/database';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import cors from 'cors';
 import express from 'express';
 import { Server } from 'socket.io';
@@ -23,9 +23,11 @@ import { registerReportRoutes } from './routes/reports.js';
 import { registerFeedbackRoutes } from './routes/feedback.js';
 import { registerUserRoutes } from './routes/users.js';
 import { registerLegacyRoutes } from './routes/legacy.js';
+import { registerWebsiteConnectionRoutes } from './routes/website-connections.js';
 import { metricsMiddleware, registerMetricsRoute, websocketConnections } from './metrics.js';
 import { resolveDefaultTenantUuid } from './lib/tenant.js';
 import { alertRowToLegacyAlert, canonicalDocumentToLegacyLogEvent } from './lib/legacy-mappers.js';
+import { hashWebsiteApiKey, safelyEqualApiKeys } from './lib/website-keys.js';
 
 const config = loadConfig();
 const logger = createLogger({ service: 'siem-api' });
@@ -33,6 +35,10 @@ const logger = createLogger({ service: 'siem-api' });
 const port = Number(process.env.PORT ?? config.API_PORT);
 const frontendOrigin = process.env.FRONTEND_ORIGIN ?? 'http://localhost:5173';
 const ingestApiKey = process.env.INGEST_API_KEY ?? config.INGEST_API_KEY;
+const configuredIngestKeys = [
+  ...(config.INGEST_API_KEYS?.split(',') ?? []),
+  ...(ingestApiKey ? [ingestApiKey] : [])
+].map((key) => key.trim()).filter(Boolean);
 const n8nAlertWebhookUrl = process.env.N8N_ALERT_WEBHOOK_URL;
 
 const app = express();
@@ -68,31 +74,45 @@ registerAuditRoutes(app, { db, accessSecret: config.JWT_ACCESS_SECRET });
 registerReportRoutes(app, { db, accessSecret: config.JWT_ACCESS_SECRET, reportsPath: config.REPORTS_PATH });
 registerFeedbackRoutes(app, { db, accessSecret: config.JWT_ACCESS_SECRET });
 registerUserRoutes(app, { db, accessSecret: config.JWT_ACCESS_SECRET });
+registerWebsiteConnectionRoutes(app, {
+  db,
+  accessSecret: config.JWT_ACCESS_SECRET,
+  ingestApiKeyHeader: config.INGEST_API_KEY_HEADER
+});
 registerLegacyRoutes(app, { db, io });
 
 app.get('/api/health', (_req, res) => {
   res.json({ status: 'ok', service: 'siem-api', now: new Date().toISOString() });
 });
 
-app.post('/api/logs', verifyIngestKey, async (req, res, next) => {
+app.post('/api/logs', verifyIngestKey, ingestOne);
+app.post('/api/ingest/:connectionId', verifyIngestKey, verifyConnectionPath, ingestOne);
+app.post('/api/logs/bulk', verifyIngestKey, ingestBulk);
+app.post('/api/ingest/:connectionId/bulk', verifyIngestKey, verifyConnectionPath, ingestBulk);
+
+async function ingestOne(req: express.Request, res: express.Response, next: express.NextFunction) {
   try {
-    await publishToDurablePipeline(req.body);
+    const ingestContext = res.locals.ingestContext as IngestContext;
+    await publishToDurablePipeline(req.body, ingestContext);
+    await markWebsiteLogReceived(ingestContext);
     res.status(202).json({ accepted: true });
   } catch (error) {
     next(error);
   }
-});
+}
 
-app.post('/api/logs/bulk', verifyIngestKey, async (req, res, next) => {
+async function ingestBulk(req: express.Request, res: express.Response, next: express.NextFunction) {
   try {
+    const ingestContext = res.locals.ingestContext as IngestContext;
     const payloads = Array.isArray(req.body) ? req.body : [req.body];
     const bounded = payloads.slice(0, 1000);
-    for (const payload of bounded) await publishToDurablePipeline(payload);
+    for (const payload of bounded) await publishToDurablePipeline(payload, ingestContext);
+    await markWebsiteLogReceived(ingestContext);
     res.status(202).json({ accepted: bounded.length });
   } catch (error) {
     next(error);
   }
-});
+}
 
 app.post('/api/test/generate', async (req, res, next) => {
   try {
@@ -139,14 +159,36 @@ io.on('connection', (socket) => {
  * real error to the caller instead of being silently logged while the request still reports
  * success.
  */
-async function publishToDurablePipeline(input: unknown): Promise<void> {
+interface IngestContext {
+  websiteConnectionId?: string;
+  tenantName?: string;
+  sourceName?: string;
+}
+
+async function publishToDurablePipeline(input: unknown, ingestContext: IngestContext = {}): Promise<void> {
   const source = typeof input === 'object' && input !== null ? (input as Record<string, unknown>).source : undefined;
+  const payload =
+    ingestContext.sourceName && input && typeof input === 'object' && !Array.isArray(input)
+      ? { ...(input as Record<string, unknown>), source: ingestContext.sourceName }
+      : input;
   await broker.publish(subjectNames.logsRaw, {
-    source: typeof source === 'string' ? source : 'demo-ingest-api',
+    tenantId: ingestContext.tenantName,
+    source: ingestContext.sourceName ?? (typeof source === 'string' ? source : 'demo-ingest-api'),
     sourceType: 'application',
-    integration: 'demo-api',
-    payload: input
+    integration: ingestContext.websiteConnectionId
+      ? `website-http:${ingestContext.websiteConnectionId}`
+      : 'demo-api',
+    payload
   });
+}
+
+async function markWebsiteLogReceived(ingestContext: IngestContext): Promise<void> {
+  if (!ingestContext.websiteConnectionId) return;
+  const now = new Date();
+  await db
+    .update(schema.websiteConnections)
+    .set({ lastReceivedAt: now, updatedAt: now })
+    .where(eq(schema.websiteConnections.id, ingestContext.websiteConnectionId));
 }
 
 async function forwardAlertToN8n(alertRow: unknown): Promise<void> {
@@ -164,9 +206,52 @@ async function forwardAlertToN8n(alertRow: unknown): Promise<void> {
   }
 }
 
-function verifyIngestKey(req: express.Request, res: express.Response, next: express.NextFunction) {
-  const provided = req.header('x-api-key');
-  if (provided !== ingestApiKey) return res.status(401).json({ error: 'Invalid or missing x-api-key' });
+async function verifyIngestKey(req: express.Request, res: express.Response, next: express.NextFunction) {
+  try {
+    const headerName = config.INGEST_API_KEY_HEADER;
+    const provided = req.header(headerName);
+    if (!provided) return res.status(401).json({ error: `Invalid or missing ${headerName}` });
+
+    if (configuredIngestKeys.some((key) => safelyEqualApiKeys(provided, key))) {
+      res.locals.ingestContext = {};
+      return next();
+    }
+
+    const [websiteConnection] = await db
+      .select({
+        id: schema.websiteConnections.id,
+        tenantName: schema.tenants.name,
+        sourceName: schema.websiteConnections.sourceName
+      })
+      .from(schema.websiteConnections)
+      .innerJoin(schema.tenants, eq(schema.websiteConnections.tenantId, schema.tenants.id))
+      .where(
+        and(
+          eq(schema.websiteConnections.apiKeyHash, hashWebsiteApiKey(provided)),
+          eq(schema.websiteConnections.active, true)
+        )
+      );
+
+    if (!websiteConnection) {
+      return res.status(401).json({ error: `Invalid or missing ${headerName}` });
+    }
+
+    res.locals.ingestContext = {
+      websiteConnectionId: websiteConnection.id,
+      tenantName: websiteConnection.tenantName,
+      sourceName: websiteConnection.sourceName
+    } satisfies IngestContext;
+    next();
+  } catch (error) {
+    next(error);
+  }
+}
+
+function verifyConnectionPath(req: express.Request, res: express.Response, next: express.NextFunction) {
+  const ingestContext = res.locals.ingestContext as IngestContext;
+  if (!ingestContext.websiteConnectionId || ingestContext.websiteConnectionId !== String(req.params.connectionId)) {
+    return res.status(401).json({ error: 'The ingestion URL and API key do not belong to the same connection' });
+  }
   next();
 }
 

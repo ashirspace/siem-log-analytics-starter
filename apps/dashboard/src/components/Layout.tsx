@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { useAuth } from '../lib/auth';
 
-type IconName = 'overview' | 'logs' | 'alerts' | 'incidents' | 'rules' | 'feedback' | 'sources' | 'audit' | 'reports' | 'settings';
+type IconName = 'overview' | 'logs' | 'alerts' | 'incidents' | 'rules' | 'feedback' | 'sources' | 'connect' | 'audit' | 'reports' | 'settings';
 
 const NAV_GROUPS: Array<{
   label: string;
@@ -27,6 +27,7 @@ const NAV_GROUPS: Array<{
   {
     label: 'Manage',
     items: [
+      { to: '/connect-website', label: 'Connect backend', icon: 'connect' },
       { to: '/sources', label: 'Data sources', icon: 'sources' },
       { to: '/audit', label: 'Audit trail', icon: 'audit' },
       { to: '/reports', label: 'Reports', icon: 'reports' },
@@ -43,6 +44,7 @@ const ICON_PATHS: Record<IconName, ReactNode> = {
   rules: <><path d="m4 7 3 3 5-6M14 7h6M4 17l3-3 3 3M4 14l6 6M14 17h6" /></>,
   feedback: <><path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4v8Z" /><path d="M8 9h8M8 13h5" /></>,
   sources: <><ellipse cx="12" cy="5" rx="8" ry="3" /><path d="M4 5v7c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12v7c0 1.7 3.6 3 8 3s8-1.3 8-3v-7" /></>,
+  connect: <><path d="M10 13a5 5 0 0 0 7.1.1l2-2a5 5 0 0 0-7.1-7.1l-1.1 1.1" /><path d="M14 11a5 5 0 0 0-7.1-.1l-2 2A5 5 0 0 0 12 20l1.1-1.1" /></>,
   audit: <><path d="M9 3h6l1 3h4v15H4V6h4l1-3Z" /><path d="M9 12h6M9 16h4" /></>,
   reports: <><path d="M6 2h9l5 5v15H6V2Z" /><path d="M14 2v6h6M10 13h6M10 17h6" /></>,
   settings: <><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-2.8 2.8-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.6v.2h-4V21a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1L4.2 17l.1-.1a1.7 1.7 0 0 0 .3-1.9A1.7 1.7 0 0 0 3 14H2.8v-4H3a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9L4.2 7 7 4.2l.1.1A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.6v-.2h4V3a1.7 1.7 0 0 0 1 1.6 1.7 1.7 0 0 0 1.9-.3l.1-.1L19.8 7l-.1.1a1.7 1.7 0 0 0-.3 1.9 1.7 1.7 0 0 0 1.6 1h.2v4H21a1.7 1.7 0 0 0-1.6 1Z" /></>

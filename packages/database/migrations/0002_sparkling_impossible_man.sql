@@ -1,0 +1,2 @@
+ALTER TABLE `website_connections` ADD `hosting_provider` varchar(100) DEFAULT 'other' NOT NULL;--> statement-breakpoint
+ALTER TABLE `website_connections` ADD `runtime` varchar(100) DEFAULT 'universal' NOT NULL;

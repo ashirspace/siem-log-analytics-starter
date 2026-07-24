@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { boolean, datetime, int, json, mysqlTable, varchar } from 'drizzle-orm/mysql-core';
-import { tenants } from './tenancy.js';
+import { boolean, datetime, index, int, json, mysqlTable, uniqueIndex, varchar } from 'drizzle-orm/mysql-core';
+import { tenants, users } from './tenancy.js';
 
 const idColumn = (name: string) => varchar(name, { length: 36 }).$defaultFn(() => randomUUID());
 const dateColumn = (name: string) => datetime(name, { mode: 'date', fsp: 3 });
@@ -24,6 +24,38 @@ export const sources = mysqlTable('sources', {
   silenceThresholdMinutes: int('silence_threshold_minutes').notNull().default(60),
   createdAt: dateColumn('created_at').notNull().$defaultFn(() => new Date())
 });
+
+/**
+ * Dashboard-managed website integrations. Only a short key prefix is retained for display;
+ * the complete secret is returned once and its SHA-256 hash is the only value persisted.
+ */
+export const websiteConnections = mysqlTable(
+  'website_connections',
+  {
+    id: idColumn('id').primaryKey(),
+    tenantId: varchar('tenant_id', { length: 36 }).notNull().references(() => tenants.id),
+    createdBy: varchar('created_by', { length: 36 }).references(() => users.id),
+    websiteUrl: varchar('website_url', { length: 512 }).notNull(),
+    sourceName: varchar('source_name', { length: 255 }).notNull(),
+    hostingProvider: varchar('hosting_provider', { length: 100 }).notNull().default('other'),
+    runtime: varchar('runtime', { length: 100 }).notNull().default('universal'),
+    apiKeyHash: varchar('api_key_hash', { length: 128 }).notNull(),
+    apiKeyPrefix: varchar('api_key_prefix', { length: 24 }).notNull(),
+    active: boolean('active').notNull().default(true),
+    verificationStartedAt: dateColumn('verification_started_at').notNull().$defaultFn(() => new Date()),
+    lastReceivedAt: dateColumn('last_received_at'),
+    lastTestedAt: dateColumn('last_tested_at'),
+    disconnectedAt: dateColumn('disconnected_at'),
+    createdAt: dateColumn('created_at').notNull().$defaultFn(() => new Date()),
+    updatedAt: dateColumn('updated_at').notNull().$defaultFn(() => new Date())
+  },
+  (table) => ({
+    tenantWebsiteUnique: uniqueIndex('website_connections_tenant_website_unique').on(table.tenantId, table.websiteUrl),
+    apiKeyHashUnique: uniqueIndex('website_connections_api_key_hash_unique').on(table.apiKeyHash),
+    tenantIdx: index('website_connections_tenant_idx').on(table.tenantId),
+    sourceIdx: index('website_connections_source_idx').on(table.sourceName)
+  })
+);
 
 export const assets = mysqlTable('assets', {
   id: idColumn('id').primaryKey(),

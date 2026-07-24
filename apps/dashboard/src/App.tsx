@@ -16,6 +16,7 @@ import { AuditTrailPage } from './pages/AuditTrail';
 import { ReportsPage } from './pages/Reports';
 import { AnalystFeedbackPage } from './pages/AnalystFeedback';
 import { SettingsPage } from './pages/Settings';
+import { ConnectWebsitePage } from './pages/ConnectWebsite';
 
 export default function App() {
   const connected = useConnectionStatus();
@@ -40,6 +41,7 @@ export default function App() {
         <Route path="rules/:id" element={<RuleDetailPage />} />
         <Route path="feedback" element={<AnalystFeedbackPage />} />
         <Route path="sources" element={<SourcesPage />} />
+        <Route path="connect-website" element={<ConnectWebsitePage />} />
         <Route path="audit" element={<AuditTrailPage />} />
         <Route path="reports" element={<ReportsPage />} />
         <Route path="settings" element={<SettingsPage />} />
