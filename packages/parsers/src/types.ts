@@ -30,6 +30,10 @@ export interface ParsedFields {
   httpMethod?: string;
   statusCode?: number;
   url?: string;
+  userAgent?: string;
+  clientId?: string;
+  clientName?: string;
+  authType?: string;
   message: string;
   tags?: string[];
   raw?: unknown;

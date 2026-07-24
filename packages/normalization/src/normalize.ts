@@ -98,7 +98,7 @@ export function normalizeToCanonicalEvent(fields: ParsedFields, meta: NormalizeM
       url: fields.url ?? null,
       path: fields.url ? fields.url.split('?')[0] : null,
       statusCode: fields.statusCode ?? null,
-      userAgent: null
+      userAgent: fields.userAgent ?? null
     },
     process: {
       name: fields.processName ?? null,
@@ -126,7 +126,11 @@ export function normalizeToCanonicalEvent(fields: ParsedFields, meta: NormalizeM
     mitre: { tactics: [], techniques: [] },
     security: { redacted: false, redactedFields: [] },
 
-    labels: {},
+    labels: {
+      ...(fields.clientId ? { clientId: fields.clientId } : {}),
+      ...(fields.clientName ? { clientName: fields.clientName } : {}),
+      ...(fields.authType ? { authType: fields.authType } : {})
+    },
     tags: fields.tags ?? [],
     traceId: null,
     requestId: null

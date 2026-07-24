@@ -20,6 +20,20 @@ describe('json parser', () => {
   it('does not match a non-JSON string (negative)', () => {
     expect(jsonParser.canParse('plain text line', {})).toBe(false);
   });
+
+  it('preserves client evidence used by attack access analysis', () => {
+    const result = jsonParser.parse({
+      message: 'failed login',
+      user_agent: 'python-requests/2.32',
+      client_id: 'oauth-client-7',
+      client_name: 'Partner Portal',
+      auth_type: 'oauth2'
+    }, {});
+    expect(result.userAgent).toBe('python-requests/2.32');
+    expect(result.clientId).toBe('oauth-client-7');
+    expect(result.clientName).toBe('Partner Portal');
+    expect(result.authType).toBe('oauth2');
+  });
 });
 
 describe('windows event parser', () => {

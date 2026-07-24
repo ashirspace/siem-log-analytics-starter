@@ -74,4 +74,20 @@ describe('normalizeToCanonicalEvent', () => {
     const event = normalizeToCanonicalEvent({ message: 'x', severity: 'fatal' }, meta);
     expect(event.event.severity).toBe('critical');
   });
+
+  it('maps user-agent and third-party client evidence', () => {
+    const event = normalizeToCanonicalEvent({
+      message: 'failed login',
+      userAgent: 'python-requests/2.32',
+      clientId: 'oauth-client-7',
+      clientName: 'Partner Portal',
+      authType: 'oauth2'
+    }, meta);
+    expect(event.http.userAgent).toBe('python-requests/2.32');
+    expect(event.labels).toMatchObject({
+      clientId: 'oauth-client-7',
+      clientName: 'Partner Portal',
+      authType: 'oauth2'
+    });
+  });
 });

@@ -73,6 +73,10 @@ export const jsonParser: Parser = {
       httpMethod: asString(record.method),
       statusCode: asNumber(firstOf(record, ['statusCode', 'status'])),
       url: asString(record.url),
+      userAgent: asString(firstOf(record, ['userAgent', 'user_agent', 'user-agent'])),
+      clientId: asString(firstOf(record, ['clientId', 'client_id'])),
+      clientName: asString(firstOf(record, ['clientName', 'client_name', 'applicationName'])),
+      authType: asString(firstOf(record, ['authType', 'auth_type', 'authenticationType'])),
       message,
       tags: Array.isArray(record.tags) ? (record.tags as string[]) : undefined,
       raw: record
