@@ -6,6 +6,8 @@ import { AssetEnrichmentProvider, UserEnrichmentProvider } from '../asset-enrich
 import { LocalThreatIntelProvider, NoneThreatIntelProvider, createThreatIntelProvider } from '../threat-intel.js';
 import { NoneGeoIpProvider, MaxMindLocalGeoIpProvider, createGeoIpProvider } from '../geoip.js';
 import { MitreLookup } from '../mitre.js';
+import { analyzeAttackAccess } from '../attack-access.js';
+import { canonicalEventSchema } from '@siem/event-schema';
 
 const dataRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../data');
 
@@ -123,5 +125,62 @@ describe('MitreLookup', () => {
 
   it('returns undefined for an unknown technique id', () => {
     expect(mitre.lookup('T9999')).toBeUndefined();
+  });
+});
+
+describe('attack access analysis', () => {
+  function event(overrides: Record<string, unknown> = {}) {
+    return canonicalEventSchema.parse({
+      id: 'event-1',
+      fingerprint: 'fingerprint-1',
+      timestamp: '2026-01-01T00:00:00.000Z',
+      receivedAt: '2026-01-01T00:00:00.000Z',
+      source: 'web',
+      sourceType: 'application',
+      parser: {},
+      host: {},
+      user: {},
+      network: { sourceIp: '198.51.100.10' },
+      http: {},
+      process: {},
+      event: {},
+      geo: {},
+      threat: {},
+      access: {},
+      client: {},
+      attack: {},
+      mitre: {},
+      security: {},
+      ...overrides
+    });
+  }
+
+  it('identifies automated failed-login traffic without claiming access succeeded', () => {
+    const result = analyzeAttackAccess(
+      event({
+        http: { method: 'POST', path: '/api/auth/login', userAgent: 'python-requests/2.32' },
+        event: { type: 'authentication', action: 'login', outcome: 'failure', severity: 'medium' }
+      }),
+      []
+    );
+    expect(result.access.channel).toBe('automated-script');
+    expect(result.client.name).toBe('Python requests');
+    expect(result.attack.method).toBe('credential-attack');
+    expect(result.attack.initialAccess).toBe('not-achieved');
+  });
+
+  it('only labels a VPN when threat intelligence supplies VPN evidence', () => {
+    const result = analyzeAttackAccess(event(), [
+      { indicator: '198.51.100.10', category: 'commercial-vpn', confidence: 90, source: 'privacy-feed' }
+    ]);
+    expect(result.access.networkType).toBe('vpn');
+    expect(result.access.isVpn).toBe(true);
+    expect(result.attack.evidence.some((item) => item.includes('commercial-vpn'))).toBe(true);
+  });
+
+  it('uses a supplied client id as evidence of a third-party application', () => {
+    const result = analyzeAttackAccess(event({ labels: { clientId: 'booking-mobile', clientName: 'Booking Mobile' } }), []);
+    expect(result.access.channel).toBe('third-party-app');
+    expect(result.client.clientId).toBe('booking-mobile');
   });
 });

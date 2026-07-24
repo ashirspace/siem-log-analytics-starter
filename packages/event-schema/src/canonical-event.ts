@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { severitySchema } from './severity.js';
 
-export const CANONICAL_SCHEMA_VERSION = '1.0.0';
+export const CANONICAL_SCHEMA_VERSION = '1.1.0';
 
 const nullableString = z.string().nullable().default(null);
 const nullableNumber = z.number().nullable().default(null);
@@ -80,6 +80,31 @@ const threatSchema = z.object({
   matches: z.array(z.string()).default([])
 });
 
+const accessSchema = z.object({
+  channel: z.enum(['browser', 'automated-script', 'third-party-app', 'api-client', 'unknown']).default('unknown'),
+  networkType: z.enum(['internal', 'public', 'vpn', 'proxy', 'tor', 'hosting', 'unknown']).default('unknown'),
+  provider: nullableString,
+  isVpn: nullableBool,
+  isProxy: nullableBool,
+  isTor: nullableBool,
+  isHosting: nullableBool
+}).default({});
+
+const clientSchema = z.object({
+  type: z.enum(['browser', 'automation', 'third-party-app', 'api-client', 'unknown']).default('unknown'),
+  name: nullableString,
+  clientId: nullableString,
+  authType: nullableString
+}).default({});
+
+const attackSchema = z.object({
+  method: nullableString,
+  technique: nullableString,
+  initialAccess: z.enum(['not-achieved', 'attempted', 'possible', 'confirmed', 'unknown']).default('unknown'),
+  confidence: z.number().min(0).max(100).default(0),
+  evidence: z.array(z.string()).default([])
+}).default({});
+
 const mitreSchema = z.object({
   tactics: z.array(z.string()).default([]),
   techniques: z.array(z.string()).default([])
@@ -125,6 +150,9 @@ export const canonicalEventSchema = z.object({
 
   geo: geoSchema,
   threat: threatSchema,
+  access: accessSchema,
+  client: clientSchema,
+  attack: attackSchema,
   mitre: mitreSchema,
   security: securitySchema,
 

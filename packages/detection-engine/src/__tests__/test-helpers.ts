@@ -5,7 +5,7 @@ import type { DetectionContext, StoredEvent } from '../types.js';
  * defaults so a test only needs to override the fields it cares about. */
 export function buildEvent(overrides: DeepPartialEvent = {}): StoredEvent {
   const base: CanonicalEvent = {
-    schemaVersion: '1.0.0',
+    schemaVersion: '1.1.0',
     id: 'event-1',
     fingerprint: 'fp-1',
     timestamp: '2026-07-17T10:00:00.000Z',
@@ -28,6 +28,9 @@ export function buildEvent(overrides: DeepPartialEvent = {}): StoredEvent {
     rawMessage: null,
     geo: { country: null, region: null, city: null, latitude: null, longitude: null },
     threat: { reputation: 'unknown', confidence: 0, matches: [] },
+    access: { channel: 'unknown', networkType: 'unknown', provider: null, isVpn: false, isProxy: false, isTor: false, isHosting: false },
+    client: { type: 'unknown', name: null, clientId: null, authType: null },
+    attack: { method: null, technique: null, initialAccess: 'unknown', confidence: 0, evidence: [] },
     mitre: { tactics: [], techniques: [] },
     security: { redacted: false, redactedFields: [] },
     labels: {},

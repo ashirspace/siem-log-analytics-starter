@@ -189,7 +189,7 @@ async function subscribeLiveFeeds(): Promise<void> {
   await broker.subscribeDurable(
     `${config.NATS_STREAM_PREFIX}_logs`,
     'api-live-log-feed',
-    subjectNames.logsNormalized,
+    subjectNames.logsEnriched,
     async (data) => {
       io.emit('log:new', canonicalDocumentToLegacyLogEvent(data as Record<string, any>));
     },

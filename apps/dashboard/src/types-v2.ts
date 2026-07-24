@@ -39,7 +39,7 @@ export interface AlertV2 {
 }
 
 export interface AlertDetailV2 extends AlertV2 {
-  events: Array<{ id: string; eventId: string }>;
+  events: Array<{ id: string; eventId: string; document: Record<string, any> }>;
   comments: Array<{ id: string; authorId: string | null; body: string; createdAt: string }>;
   statusHistory: Array<{ id: string; fromStatus: AlertStatus | null; toStatus: AlertStatus; reason: string | null; createdAt: string }>;
   feedback: Array<{ id: string; feedbackType: string; reason: string | null; createdAt: string }>;

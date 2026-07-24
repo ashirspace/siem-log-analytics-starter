@@ -68,7 +68,11 @@ export function registerAlertRoutes(app: express.Express, config: AlertRoutesCon
       if (!alert) return res.status(404).json({ error: 'Alert not found' });
 
       const [events, comments, statusHistory, feedbackRows] = await Promise.all([
-        config.db.select().from(schema.alertEvents).where(eq(schema.alertEvents.alertId, alert.id)),
+        config.db
+          .select({ id: schema.alertEvents.id, eventId: schema.alertEvents.eventId, document: schema.events.document })
+          .from(schema.alertEvents)
+          .innerJoin(schema.events, eq(schema.alertEvents.eventId, schema.events.id))
+          .where(eq(schema.alertEvents.alertId, alert.id)),
         config.db.select().from(schema.alertComments).where(eq(schema.alertComments.alertId, alert.id)).orderBy(schema.alertComments.createdAt),
         config.db
           .select()

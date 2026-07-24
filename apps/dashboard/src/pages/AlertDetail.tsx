@@ -62,6 +62,17 @@ export function AlertDetailPage() {
   if (isLoading) return <LoadingState label="Loading alert…" />;
   if (error) return <ErrorState error={error} />;
   if (!alert) return null;
+  const evidenceDocument = alert.events[0]?.document as
+    | {
+        access?: { channel?: string; networkType?: string; provider?: string | null };
+        client?: { type?: string; name?: string | null };
+        attack?: { method?: string | null; technique?: string | null; initialAccess?: string; confidence?: number; evidence?: string[] };
+        network?: { sourceIp?: string | null };
+        geo?: { country?: string | null; region?: string | null; city?: string | null };
+        http?: { userAgent?: string | null };
+        rawMessage?: string | null;
+      }
+    | undefined;
 
   return (
     <>
@@ -131,6 +142,77 @@ export function AlertDetailPage() {
                   <li key={index}>{action}</li>
                 ))}
               </ul>
+            </>
+          )}
+        </div>
+      </section>
+
+      <section className="panel chart-panel">
+        <div className="panel-heading">
+          <div>
+            <p className="eyebrow">Evidence-based classification</p>
+            <h2>Attack access analysis</h2>
+          </div>
+          {evidenceDocument?.attack?.confidence !== undefined && (
+            <span className="count-pill">{evidenceDocument.attack.confidence}% confidence</span>
+          )}
+        </div>
+        <div style={{ padding: 18 }}>
+          {!evidenceDocument ? (
+            <div className="empty">No related event document is available for this alert.</div>
+          ) : (
+            <>
+              <div className="metric-grid">
+                <div className="metric">
+                  <p>Attack method</p>
+                  <strong>{evidenceDocument.attack?.method?.replace(/-/g, ' ') ?? 'Unknown'}</strong>
+                </div>
+                <div className="metric">
+                  <p>Technique</p>
+                  <strong>{evidenceDocument.attack?.technique?.replace(/-/g, ' ') ?? 'Unknown'}</strong>
+                </div>
+                <div className="metric">
+                  <p>Access channel</p>
+                  <strong>{evidenceDocument.access?.channel?.replace(/-/g, ' ') ?? 'Unknown'}</strong>
+                </div>
+                <div className="metric">
+                  <p>Initial access</p>
+                  <strong>{evidenceDocument.attack?.initialAccess?.replace(/-/g, ' ') ?? 'Unknown'}</strong>
+                </div>
+              </div>
+              <div className="two-column" style={{ marginTop: 14 }}>
+                <div>
+                  <h3>Network and client</h3>
+                  <p className="summary">
+                    Source: <span className="mono">{evidenceDocument.network?.sourceIp ?? 'unknown'}</span>
+                    <br />
+                    Location:{' '}
+                    {[evidenceDocument.geo?.city, evidenceDocument.geo?.region, evidenceDocument.geo?.country].filter(Boolean).join(', ') ||
+                      'unknown'}
+                    <br />
+                    Network: {evidenceDocument.access?.networkType ?? 'unknown'}
+                    {evidenceDocument.access?.provider ? ` (${evidenceDocument.access.provider})` : ''}
+                    <br />
+                    Client: {evidenceDocument.client?.name ?? evidenceDocument.client?.type ?? 'unknown'}
+                    <br />
+                    User agent: <span className="mono">{evidenceDocument.http?.userAgent ?? 'not provided'}</span>
+                  </p>
+                </div>
+                <div>
+                  <h3>Evidence</h3>
+                  <ul className="recommendations">
+                    {(evidenceDocument.attack?.evidence ?? []).map((item, index) => (
+                      <li key={index}>{item}</li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+              {evidenceDocument.rawMessage && (
+                <>
+                  <h3>Sanitized raw log</h3>
+                  <pre className="raw-evidence">{evidenceDocument.rawMessage}</pre>
+                </>
+              )}
             </>
           )}
         </div>

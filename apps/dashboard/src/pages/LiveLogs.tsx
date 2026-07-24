@@ -39,7 +39,20 @@ export function LiveLogsPage() {
     return logs.filter((log) => {
       if (severity !== 'all' && log.severity !== severity) return false;
       if (!term) return true;
-      return [log.message, log.source, log.service, log.host, log.sourceIp, log.user]
+      return [
+        log.message,
+        log.source,
+        log.service,
+        log.host,
+        log.sourceIp,
+        log.user,
+        log.country,
+        log.access?.networkType,
+        log.access?.channel,
+        log.client?.name,
+        log.attack?.method,
+        log.attack?.technique
+      ]
         .filter(Boolean)
         .some((value) => String(value).toLowerCase().includes(term));
     });
@@ -143,6 +156,8 @@ export function LiveLogsPage() {
                 <th>Severity</th>
                 <th>Source</th>
                 <th>Actor</th>
+                <th>Access path</th>
+                <th>Attack</th>
                 <th>Message</th>
                 <th></th>
               </tr>
@@ -158,7 +173,22 @@ export function LiveLogsPage() {
                     <strong>{log.service ?? log.source}</strong>
                     <small>{log.host ?? log.sourceType}</small>
                   </td>
-                  <td className="mono">{log.sourceIp ?? log.user ?? '—'}</td>
+                  <td>
+                    <span className="mono">{log.sourceIp ?? log.user ?? '—'}</span>
+                    <small>{[log.country, log.access?.networkType].filter(Boolean).join(' / ') || 'unknown network'}</small>
+                  </td>
+                  <td>
+                    <strong>{log.access?.channel?.replace(/-/g, ' ') ?? 'unknown'}</strong>
+                    <small>{log.client?.name ?? log.client?.type ?? log.userAgent ?? 'unknown client'}</small>
+                  </td>
+                  <td>
+                    <strong>{log.attack?.method?.replace(/-/g, ' ') ?? log.eventType}</strong>
+                    <small>
+                      {log.attack?.technique?.replace(/-/g, ' ') ||
+                        [log.httpMethod, log.httpPath].filter(Boolean).join(' ') ||
+                        '—'}
+                    </small>
+                  </td>
                   <td className="message-cell">{log.message}</td>
                   <td>
                     <button className="secondary" onClick={() => copyRow(log)} style={{ padding: '4px 8px', fontSize: 11 }}>

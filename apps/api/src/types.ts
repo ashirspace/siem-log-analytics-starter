@@ -1,5 +1,30 @@
 export type Severity = 'info' | 'low' | 'medium' | 'high' | 'critical';
 
+export interface AccessAnalysis {
+  channel: 'browser' | 'automated-script' | 'third-party-app' | 'api-client' | 'unknown';
+  networkType: 'internal' | 'public' | 'vpn' | 'proxy' | 'tor' | 'hosting' | 'unknown';
+  provider?: string | null;
+  isVpn: boolean;
+  isProxy: boolean;
+  isTor: boolean;
+  isHosting: boolean;
+}
+
+export interface ClientAnalysis {
+  type: 'browser' | 'automation' | 'third-party-app' | 'api-client' | 'unknown';
+  name?: string | null;
+  clientId?: string | null;
+  authType?: string | null;
+}
+
+export interface AttackAnalysis {
+  method?: string | null;
+  technique?: string | null;
+  initialAccess: 'not-achieved' | 'attempted' | 'possible' | 'confirmed' | 'unknown';
+  confidence: number;
+  evidence: string[];
+}
+
 export interface LogEvent {
   id: string;
   timestamp: string;
@@ -16,6 +41,14 @@ export interface LogEvent {
   user?: string;
   sourceIp?: string;
   destinationIp?: string;
+  country?: string;
+  region?: string;
+  userAgent?: string;
+  httpMethod?: string;
+  httpPath?: string;
+  access?: AccessAnalysis;
+  client?: ClientAnalysis;
+  attack?: AttackAnalysis;
   processName?: string;
   statusCode?: number;
   url?: string;

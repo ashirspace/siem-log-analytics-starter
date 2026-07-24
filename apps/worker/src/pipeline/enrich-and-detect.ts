@@ -6,6 +6,7 @@ import type { CorrelationProvider } from '@siem/correlation';
 import {
   AssetEnrichmentProvider,
   UserEnrichmentProvider,
+  analyzeAttackAccess,
   type GeoIpProvider,
   type ThreatIntelLookup
 } from '@siem/enrichment';
@@ -55,6 +56,20 @@ export function createEnrichAndDetectHandler(deps: EnrichAndDetectDeps): OnEvent
     const sourceIpThreat = event.network.sourceIp ? await deps.threatIntel.ip(event.network.sourceIp) : [];
     const destinationIpThreat = event.network.destinationIp ? await deps.threatIntel.ip(event.network.destinationIp) : [];
     const maxThreatConfidence = Math.max(0, ...[...sourceIpThreat, ...destinationIpThreat].map((match) => match.confidence));
+    const geo = event.network.sourceIp ? await deps.geoIp.lookup(event.network.sourceIp) : null;
+    const threatMatches = [...sourceIpThreat, ...destinationIpThreat];
+    const eventWithIntel = {
+      ...event,
+      processedAt: new Date().toISOString(),
+      geo: geo ?? event.geo,
+      threat: {
+        reputation: maxThreatConfidence >= 80 ? ('malicious' as const) : maxThreatConfidence >= 40 ? ('suspicious' as const) : event.threat.reputation,
+        confidence: maxThreatConfidence,
+        matches: threatMatches.map((match) => `${match.category}:${match.indicator}:${match.source}`)
+      }
+    };
+    const analysis = analyzeAttackAccess(eventWithIntel, sourceIpThreat);
+    const enrichedEvent = { ...eventWithIntel, ...analysis };
 
     const baseRiskScore = calculateRiskScore({
       severity: event.event.severity,
@@ -65,9 +80,17 @@ export function createEnrichAndDetectHandler(deps: EnrichAndDetectDeps): OnEvent
       relatedEventCount: 1,
       detectionConfidence: 70
     });
-    await deps.db.update(schema.events).set({ riskScore: baseRiskScore }).where(eq(schema.events.id, eventRow.id));
+    await deps.db
+      .update(schema.events)
+      .set({
+        riskScore: baseRiskScore,
+        processedAt: new Date(enrichedEvent.processedAt!),
+        document: enrichedEvent
+      })
+      .where(eq(schema.events.id, eventRow.id));
+    await deps.broker.publish(subjectNames.logsEnriched, enrichedEvent, { msgId: `${event.fingerprint}:enriched` });
 
-    const detectionEvent: StoredEvent = { ...event, dbId: eventRow.id };
+    const detectionEvent: StoredEvent = { ...enrichedEvent, dbId: eventRow.id };
     const context: DetectionContext = {
       db: deps.db,
       tenantUuid,
