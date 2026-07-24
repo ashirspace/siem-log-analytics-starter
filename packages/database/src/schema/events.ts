@@ -17,6 +17,7 @@ export const events = mysqlTable(
     timestamp: dateColumn('timestamp').notNull(),
     receivedAt: dateColumn('received_at').notNull().$defaultFn(() => new Date()),
     processedAt: dateColumn('processed_at'),
+    detectionCompletedAt: dateColumn('detection_completed_at'),
 
     source: varchar('source', { length: 255 }).notNull(),
     sourceType: varchar('source_type', { length: 100 }).notNull(),
@@ -49,6 +50,10 @@ export const events = mysqlTable(
   },
   (table) => ({
     tenantTimestampIdx: index('events_tenant_timestamp_idx').on(table.tenantId, table.timestamp),
+    tenantDetectionPendingIdx: index('events_tenant_detection_pending_idx').on(
+      table.tenantId,
+      table.detectionCompletedAt
+    ),
     tenantFingerprintUnique: uniqueIndex('events_tenant_fingerprint_unique').on(table.tenantId, table.fingerprint),
     sourceIdx: index('events_source_idx').on(table.source),
     severityIdx: index('events_severity_idx').on(table.severity),

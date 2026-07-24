@@ -1,5 +1,5 @@
 import type { schema } from '@siem/database';
-import type { Alert, Incident, LogEvent, Severity } from '../types.js';
+import type { Alert, ConnectionType, Incident, LogEvent, Severity } from '../types.js';
 
 type EventRow = typeof schema.events.$inferSelect;
 type AlertRow = typeof schema.alerts.$inferSelect;
@@ -15,6 +15,45 @@ const canonicalToLegacySeverity: Record<string, Severity> = {
 
 function mapSeverity(value: string): Severity {
   return canonicalToLegacySeverity[value] ?? 'info';
+}
+
+function mapConnectionType(doc: Record<string, any>): ConnectionType {
+  const value = String(
+    doc.network?.connectionType
+    ?? doc.labels?.connectionType
+    ?? ''
+  ).trim().toLowerCase().replace(/[\s-]+/g, '_');
+  if (value === 'direct') return 'direct';
+  if (value === 'third_party') return 'third_party';
+  if (value === 'vpn') return 'vpn';
+  if (value === 'tor') return 'tor';
+  if (value === 'bot') return 'bot';
+  if (value === 'proxy') return 'proxy';
+
+  const tags = Array.isArray(doc.tags)
+    ? doc.tags.map((tag: unknown) => String(tag).toLowerCase())
+    : [];
+  if (tags.some((tag: string) => tag === 'vpn' || tag.startsWith('vpn:'))) return 'vpn';
+  if (tags.some((tag: string) => tag === 'tor' || tag.startsWith('tor:'))) return 'tor';
+  if (tags.some((tag: string) => tag === 'bot' || tag.startsWith('bot:'))) return 'bot';
+  if (tags.some((tag: string) => tag === 'proxy' || tag.startsWith('proxy:'))) return 'proxy';
+  if (tags.some((tag: string) => ['third-party', 'third_party'].includes(tag))) return 'third_party';
+
+  // Dashboard-managed HTTP ingestion is a direct server-to-SentinelFlow connection.
+  if (String(doc.integration ?? '').startsWith('website-http:')) return 'direct';
+  return 'unknown';
+}
+
+function isPrivateOrLocalIp(ip: unknown): boolean {
+  if (typeof ip !== 'string') return false;
+  if (ip === '::1' || ip.startsWith('fc') || ip.startsWith('fd') || ip.startsWith('fe80:')) return true;
+  const parts = ip.split('.').map(Number);
+  if (parts.length !== 4 || parts.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) return false;
+  return parts[0] === 10
+    || parts[0] === 127
+    || (parts[0] === 169 && parts[1] === 254)
+    || (parts[0] === 172 && (parts[1] ?? 0) >= 16 && (parts[1] ?? 0) <= 31)
+    || (parts[0] === 192 && parts[1] === 168);
 }
 
 /**
@@ -40,6 +79,11 @@ export function canonicalDocumentToLegacyLogEvent(doc: Record<string, any>): Log
     user: doc.user?.name ?? undefined,
     sourceIp: doc.network?.sourceIp ?? undefined,
     destinationIp: doc.network?.destinationIp ?? undefined,
+    connectionType: mapConnectionType(doc),
+    country: doc.geo?.country ?? undefined,
+    region: doc.geo?.region ?? (isPrivateOrLocalIp(doc.network?.sourceIp) ? 'Local network' : undefined),
+    city: doc.geo?.city ?? undefined,
+    geoAccuracyRadiusKm: doc.geo?.accuracyRadiusKm ?? undefined,
     processName: doc.process?.name ?? undefined,
     statusCode: doc.http?.statusCode ?? undefined,
     url: doc.http?.url ?? undefined,

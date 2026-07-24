@@ -7,6 +7,7 @@ import { redactObject } from '@siem/redaction';
 import type { ArchiveProvider } from '@siem/archive';
 import type { Logger } from '@siem/logger';
 import type { CanonicalEvent } from '@siem/event-schema';
+import type { GeoIpProvider } from '@siem/enrichment';
 import { and, eq } from 'drizzle-orm';
 import { ZodError } from 'zod';
 import { resolveTenantUuid } from './tenant.js';
@@ -21,6 +22,7 @@ export interface PipelineDeps {
   archive: ArchiveProvider;
   streamPrefix: string;
   logger: Logger;
+  geoIp?: GeoIpProvider;
   registry?: ParserRegistry;
   onEventStored?: OnEventStored;
 }
@@ -96,7 +98,7 @@ export function createPipelineHandler(deps: PipelineDeps): MessageHandler {
       return;
     }
 
-    let canonicalEvent;
+    let canonicalEvent: CanonicalEvent;
     try {
       canonicalEvent = normalizeToCanonicalEvent(parseOutcome.fields, {
         tenantId: tenantLogicalName,
@@ -111,6 +113,37 @@ export function createPipelineHandler(deps: PipelineDeps): MessageHandler {
       const reason = error instanceof ZodError ? JSON.stringify(error.issues) : 'Normalization failed';
       await deadLetter('normalize', reason, message, meta.deliveryCount);
       return;
+    }
+
+    const sourceIp = canonicalEvent.network.sourceIp;
+    if (sourceIp && deps.geoIp) {
+      const existingGeo = canonicalEvent.geo;
+      const needsGeo = !existingGeo.country || !existingGeo.region || !existingGeo.city;
+      if (needsGeo) {
+        try {
+          const located = await deps.geoIp.lookup(sourceIp);
+          if (located) {
+            canonicalEvent = {
+              ...canonicalEvent,
+              geo: {
+                country: existingGeo.country ?? located.country,
+                region: existingGeo.region ?? located.region,
+                city: existingGeo.city ?? located.city,
+                latitude: existingGeo.latitude ?? located.latitude,
+                longitude: existingGeo.longitude ?? located.longitude,
+                accuracyRadiusKm: existingGeo.accuracyRadiusKm ?? located.accuracyRadiusKm
+              }
+            };
+          }
+        } catch (error) {
+          // GeoIP is optional enrichment. Never drop an otherwise valid security event because
+          // the local database is unavailable or has no record for this address.
+          deps.logger.warn(
+            { err: error, sourceIp, eventId: canonicalEvent.id },
+            'GeoIP lookup failed; continuing without approximate region'
+          );
+        }
+      }
     }
 
     const redactResult = redactObject(canonicalEvent);
@@ -145,6 +178,7 @@ export function createPipelineHandler(deps: PipelineDeps): MessageHandler {
           timestamp: new Date(redactedEvent.timestamp),
           receivedAt: new Date(redactedEvent.receivedAt),
           processedAt: redactedEvent.processedAt ? new Date(redactedEvent.processedAt) : null,
+          detectionCompletedAt: null,
           source: redactedEvent.source,
           sourceType: redactedEvent.sourceType,
           collector: redactedEvent.collector,
@@ -182,19 +216,27 @@ export function createPipelineHandler(deps: PipelineDeps): MessageHandler {
     eventsProcessedTotal.inc();
     deps.logger.debug({ eventId: redactedEvent.id, subject: meta.subject }, 'Event processed through pipeline');
 
-    // MySQL does not return inserted rows. Reload by the unique tenant/fingerprint pair and
-    // only run detection when this delivery's UUID is the row that actually won the insert.
+    // MySQL does not return inserted rows. Reload by the unique tenant/fingerprint pair.
+    // Detection completion is persisted separately from storage so a transient enrichment,
+    // rule-engine, alert-write, or broker failure causes NATS redelivery instead of an acked
+    // event that was never investigated.
     const [storedEvent] = await db
       .select()
       .from(schema.events)
       .where(and(eq(schema.events.tenantId, tenantUuid), eq(schema.events.fingerprint, redactedEvent.fingerprint)));
-    const eventRow = !existing && storedEvent?.id === redactedEvent.id ? storedEvent : undefined;
-    if (eventRow && deps.onEventStored) {
-      try {
-        await deps.onEventStored(eventRow, redactedEvent, tenantUuid);
-      } catch (error) {
-        deps.logger.error({ err: error, eventId: eventRow.id }, 'Post-storage processing (enrichment/detection) failed');
-      }
+    if (!storedEvent) throw new Error(`Stored event could not be reloaded: ${redactedEvent.fingerprint}`);
+    if (!storedEvent.detectionCompletedAt && deps.onEventStored) {
+      const eventForDetection = storedEvent.document as CanonicalEvent;
+      await deps.onEventStored(storedEvent, eventForDetection, tenantUuid);
+      await db
+        .update(schema.events)
+        .set({ detectionCompletedAt: new Date() })
+        .where(
+          and(
+            eq(schema.events.id, storedEvent.id),
+            eq(schema.events.tenantId, tenantUuid)
+          )
+        );
     }
   };
 }

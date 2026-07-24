@@ -14,16 +14,23 @@ export const collectors = mysqlTable('collectors', {
   createdAt: dateColumn('created_at').notNull().$defaultFn(() => new Date())
 });
 
-export const sources = mysqlTable('sources', {
-  id: idColumn('id').primaryKey(),
-  tenantId: varchar('tenant_id', { length: 36 }).notNull().references(() => tenants.id),
-  name: varchar('name', { length: 255 }).notNull(),
-  sourceType: varchar('source_type', { length: 100 }).notNull(),
-  integration: varchar('integration', { length: 255 }),
-  lastEventAt: dateColumn('last_event_at'),
-  silenceThresholdMinutes: int('silence_threshold_minutes').notNull().default(60),
-  createdAt: dateColumn('created_at').notNull().$defaultFn(() => new Date())
-});
+export const sources = mysqlTable(
+  'sources',
+  {
+    id: idColumn('id').primaryKey(),
+    tenantId: varchar('tenant_id', { length: 36 }).notNull().references(() => tenants.id),
+    name: varchar('name', { length: 255 }).notNull(),
+    sourceType: varchar('source_type', { length: 100 }).notNull(),
+    integration: varchar('integration', { length: 255 }),
+    lastEventAt: dateColumn('last_event_at'),
+    silenceThresholdMinutes: int('silence_threshold_minutes').notNull().default(60),
+    createdAt: dateColumn('created_at').notNull().$defaultFn(() => new Date())
+  },
+  (table) => ({
+    tenantSourceUnique: uniqueIndex('sources_tenant_name_unique').on(table.tenantId, table.name),
+    tenantLastEventIdx: index('sources_tenant_last_event_idx').on(table.tenantId, table.lastEventAt)
+  })
+);
 
 /**
  * Dashboard-managed website integrations. Only a short key prefix is retained for display;

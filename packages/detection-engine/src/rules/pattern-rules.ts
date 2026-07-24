@@ -12,6 +12,20 @@ import {
   XSS_PATTERN
 } from '../helpers/patterns.js';
 
+function decodedSecurityText(value: string): string {
+  let decoded = value.replace(/\+/g, ' ');
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const next = decodeURIComponent(decoded);
+      if (next === decoded) break;
+      decoded = next;
+    } catch {
+      break;
+    }
+  }
+  return `${value} ${decoded}`;
+}
+
 function webPatternRule(id: string, name: string, pattern: RegExp, mitreTechniques: string[]): Rule {
   return {
     metadata: {
@@ -33,7 +47,7 @@ function webPatternRule(id: string, name: string, pattern: RegExp, mitreTechniqu
     },
     async evaluate(event: StoredEvent): Promise<Detection | null> {
       if (event.event.type !== 'web') return null;
-      const haystack = `${event.http.url ?? ''} ${event.message ?? ''}`;
+      const haystack = decodedSecurityText(`${event.http.url ?? ''} ${event.message ?? ''}`);
       if (!pattern.test(haystack)) return null;
       return {
         ruleId: id,
@@ -270,6 +284,56 @@ export const suspiciousServiceCreatedRule: Rule = {
   }
 };
 
+export const anonymizedSensitiveAccessRule: Rule = {
+  metadata: {
+    id: 'WEB-ANONYMIZED-SENSITIVE-ACCESS-001',
+    version: 1,
+    name: 'Anonymized Client Probing Sensitive Endpoint',
+    description: 'Detects a failed request to an authentication or administration endpoint from explicitly identified Tor, proxy, or bot traffic.',
+    ruleType: 'pattern',
+    severity: 'high',
+    confidence: 75,
+    requiredDataSources: ['application-http', 'cdn-waf', 'abp-audit'],
+    mitreTactics: ['Reconnaissance', 'Credential Access', 'Command and Control'],
+    mitreTechniques: ['T1595', 'T1110', 'T1090'],
+    groupingFields: ['sourceIp'],
+    suppressionWindowSeconds: 180,
+    falsePositiveGuidance:
+      'Privacy tools, corporate proxies, uptime monitors, and approved security scanners can be legitimate. Confirm the source classification and request owner.',
+    recommendedAction:
+      'Review adjacent requests from the source, validate the CDN/WAF classification, rate-limit or challenge the client, and block it if malicious.'
+  },
+  async evaluate(event: StoredEvent): Promise<Detection | null> {
+    const connectionType = event.network.connectionType;
+    if (connectionType !== 'tor' && connectionType !== 'proxy' && connectionType !== 'bot') return null;
+    const target = `${event.http.path ?? ''} ${event.http.url ?? ''}`.toLowerCase();
+    if (!/(\/admin(?:\/|$)|\/connect\/token|\/login(?:\/|$)|\/sign[-_]?in(?:\/|$)|\/api\/auth(?:\/|$)|\/account(?:\/|$))/.test(target)) {
+      return null;
+    }
+    const failed = event.event.outcome === 'failure'
+      || event.http.statusCode === 401
+      || event.http.statusCode === 403
+      || (event.http.statusCode ?? 0) >= 400;
+    if (!failed) return null;
+
+    const actor = event.network.sourceIp ?? event.user.name ?? 'unknown actor';
+    return {
+      ruleId: 'WEB-ANONYMIZED-SENSITIVE-ACCESS-001',
+      title: 'Anonymized Client Probing Sensitive Endpoint',
+      explanation: `${actor} made a failed request to ${event.http.path ?? event.http.url ?? 'a sensitive endpoint'} using traffic classified as ${connectionType}.`,
+      eventIds: [event.dbId],
+      firstSeen: event.timestamp,
+      lastSeen: event.timestamp,
+      relatedEventCount: 1,
+      sourceIp: event.network.sourceIp ?? undefined,
+      userName: event.user.name ?? undefined,
+      hostName: event.host.name ?? undefined,
+      destinationIp: event.network.destinationIp ?? undefined,
+      dedupeKey: `WEB-ANONYMIZED-SENSITIVE-ACCESS-001:${actor}:${connectionType}`
+    };
+  }
+};
+
 export const patternRules: Rule[] = [
   sqlInjectionRule,
   xssRule,
@@ -281,5 +345,6 @@ export const patternRules: Rule[] = [
   malwareKeywordRule,
   localAdminCreatedRule,
   privilegedGroupAddedRule,
-  suspiciousServiceCreatedRule
+  suspiciousServiceCreatedRule,
+  anonymizedSensitiveAccessRule
 ];

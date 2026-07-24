@@ -29,6 +29,21 @@ export class RedisCorrelationProvider implements CorrelationProvider {
     await this.redis.set(suppressKey(tenantId, key), '1', 'EX', Math.max(1, suppressionWindowSeconds));
   }
 
+  async tryAcquireSuppression(tenantId: string, key: string, suppressionWindowSeconds: number): Promise<boolean> {
+    const result = await this.redis.set(
+      suppressKey(tenantId, key),
+      '1',
+      'EX',
+      Math.max(1, suppressionWindowSeconds),
+      'NX'
+    );
+    return result === 'OK';
+  }
+
+  async releaseSuppression(tenantId: string, key: string): Promise<void> {
+    await this.redis.del(suppressKey(tenantId, key));
+  }
+
   async getState<T>(tenantId: string, key: string): Promise<T | undefined> {
     const raw = await this.redis.get(stateKey(tenantId, key));
     if (!raw) return undefined;

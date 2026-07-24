@@ -1,5 +1,5 @@
 import { schema, type Database } from '@siem/database';
-import { asc, eq } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
 
 export interface IncidentReport {
   incident: typeof schema.incidents.$inferSelect;
@@ -13,8 +13,15 @@ export interface IncidentReport {
 
 /** Builds an incident report entirely from stored MySQL rows (spec §23 "Incident report":
  * summary, timeline, evidence, linked alerts, MITRE mapping, resolution). */
-export async function buildIncidentReport(db: Database, incidentId: string): Promise<IncidentReport | null> {
-  const [incident] = await db.select().from(schema.incidents).where(eq(schema.incidents.id, incidentId));
+export async function buildIncidentReport(
+  db: Database,
+  incidentId: string,
+  tenantId: string
+): Promise<IncidentReport | null> {
+  const [incident] = await db
+    .select()
+    .from(schema.incidents)
+    .where(and(eq(schema.incidents.id, incidentId), eq(schema.incidents.tenantId, tenantId)));
   if (!incident) return null;
 
   const links = await db.select().from(schema.incidentAlerts).where(eq(schema.incidentAlerts.incidentId, incidentId));

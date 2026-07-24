@@ -45,10 +45,12 @@ export class DetectionEngine {
           }
         : rule.metadata;
 
-      const suppressed = await context.correlation.isSuppressed(context.tenantUuid, detection.dedupeKey);
-      if (suppressed) continue;
-
-      await context.correlation.recordFire(context.tenantUuid, detection.dedupeKey, effectiveMetadata.suppressionWindowSeconds);
+      const acquired = await context.correlation.tryAcquireSuppression(
+        context.tenantUuid,
+        detection.dedupeKey,
+        effectiveMetadata.suppressionWindowSeconds
+      );
+      if (!acquired) continue;
 
       const markerTtl = effectiveMetadata.timeWindowSeconds ?? 600;
       const markerState = { eventId: event.dbId, at: event.timestamp };

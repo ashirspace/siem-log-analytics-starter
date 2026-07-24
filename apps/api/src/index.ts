@@ -1,5 +1,9 @@
 import 'dotenv/config';
 import http from 'node:http';
+import { createHash } from 'node:crypto';
+import { hostname } from 'node:os';
+import { StringDecoder } from 'node:string_decoder';
+import { createGunzip } from 'node:zlib';
 import { loadConfig } from '@siem/config';
 import { createLogger } from '@siem/logger';
 import { NatsBroker, subjects } from '@siem/broker';
@@ -9,6 +13,7 @@ import cors from 'cors';
 import express from 'express';
 import { Server } from 'socket.io';
 import { z } from 'zod';
+import { verifyAccessToken } from '@siem/auth';
 import { generateAttackSequence } from './generator.js';
 import { registerHealthRoutes } from './health.js';
 import { buildReportFromMySql } from './report.js';
@@ -24,7 +29,16 @@ import { registerFeedbackRoutes } from './routes/feedback.js';
 import { registerUserRoutes } from './routes/users.js';
 import { registerLegacyRoutes } from './routes/legacy.js';
 import { registerWebsiteConnectionRoutes } from './routes/website-connections.js';
-import { metricsMiddleware, registerMetricsRoute, websocketConnections } from './metrics.js';
+import { registerEventRoutes } from './routes/events.js';
+import {
+  ingestBatchSize,
+  ingestBytesTotal,
+  ingestEventsTotal,
+  ingestPublishDuration,
+  metricsMiddleware,
+  registerMetricsRoute,
+  websocketConnections
+} from './metrics.js';
 import { resolveDefaultTenantUuid } from './lib/tenant.js';
 import { alertRowToLegacyAlert, canonicalDocumentToLegacyLogEvent } from './lib/legacy-mappers.js';
 import { hashWebsiteApiKey, safelyEqualApiKeys } from './lib/website-keys.js';
@@ -33,24 +47,44 @@ const config = loadConfig();
 const logger = createLogger({ service: 'siem-api' });
 
 const port = Number(process.env.PORT ?? config.API_PORT);
-const frontendOrigin = process.env.FRONTEND_ORIGIN ?? 'http://localhost:5173';
+const allowedOrigins = (process.env.FRONTEND_ORIGIN ?? config.CORS_ORIGINS)
+  .split(',')
+  .map((origin) => origin.trim())
+  .filter(Boolean);
 const ingestApiKey = process.env.INGEST_API_KEY ?? config.INGEST_API_KEY;
 const configuredIngestKeys = [
   ...(config.INGEST_API_KEYS?.split(',') ?? []),
   ...(ingestApiKey ? [ingestApiKey] : [])
 ].map((key) => key.trim()).filter(Boolean);
 const n8nAlertWebhookUrl = process.env.N8N_ALERT_WEBHOOK_URL;
+const liveFeedInstanceId = (process.env.API_INSTANCE_ID ?? hostname())
+  .replace(/[^a-zA-Z0-9_-]/g, '-')
+  .slice(0, 64);
 
 const app = express();
 const server = http.createServer(app);
-const io = new Server(server, { cors: { origin: frontendOrigin } });
+const io = new Server(server, { cors: { origin: allowedOrigins } });
 
 const db = getDb();
-const broker = new NatsBroker({ url: config.NATS_URL, user: config.NATS_USER, password: config.NATS_PASSWORD, logger });
+const broker = new NatsBroker({
+  url: config.NATS_URL,
+  user: config.NATS_USER,
+  password: config.NATS_PASSWORD,
+  logger,
+  reconnectTimeWaitMs: config.NATS_RECONNECT_WAIT_MS,
+  maxReconnectAttempts: config.NATS_MAX_RECONNECT_ATTEMPTS,
+  duplicateWindowMs: config.NATS_DUPLICATE_WINDOW_MS,
+  streamReplicas: config.NATS_STREAM_REPLICAS,
+  streamMaxAgeSeconds: config.NATS_STREAM_MAX_AGE_SECONDS,
+  streamMaxBytes: config.NATS_STREAM_MAX_BYTES,
+  maxBackoffMs: config.NATS_MAX_BACKOFF_MS,
+  maxAckPending: config.NATS_CONSUMER_MAX_ACK_PENDING
+});
 const subjectNames = subjects(config.NATS_STREAM_PREFIX);
 
-app.use(cors({ origin: frontendOrigin }));
-app.use(express.json({ limit: '2mb' }));
+if (config.TRUST_PROXY_HOPS > 0) app.set('trust proxy', config.TRUST_PROXY_HOPS);
+app.use(cors({ origin: allowedOrigins }));
+app.use(express.json({ limit: config.INGEST_BODY_LIMIT, type: ['application/json', 'application/*+json'] }));
 app.use(metricsMiddleware);
 registerMetricsRoute(app);
 
@@ -79,7 +113,8 @@ registerWebsiteConnectionRoutes(app, {
   accessSecret: config.JWT_ACCESS_SECRET,
   ingestApiKeyHeader: config.INGEST_API_KEY_HEADER
 });
-registerLegacyRoutes(app, { db, io });
+registerEventRoutes(app, { db, accessSecret: config.JWT_ACCESS_SECRET });
+if (config.NODE_ENV !== 'production') registerLegacyRoutes(app, { db, io });
 
 app.get('/api/health', (_req, res) => {
   res.json({ status: 'ok', service: 'siem-api', now: new Date().toISOString() });
@@ -89,12 +124,17 @@ app.post('/api/logs', verifyIngestKey, ingestOne);
 app.post('/api/ingest/:connectionId', verifyIngestKey, verifyConnectionPath, ingestOne);
 app.post('/api/logs/bulk', verifyIngestKey, ingestBulk);
 app.post('/api/ingest/:connectionId/bulk', verifyIngestKey, verifyConnectionPath, ingestBulk);
+app.post('/api/logs/ndjson', verifyIngestKey, ingestNdjson);
+app.post('/api/ingest/:connectionId/ndjson', verifyIngestKey, verifyConnectionPath, ingestNdjson);
 
 async function ingestOne(req: express.Request, res: express.Response, next: express.NextFunction) {
   try {
-    const ingestContext = res.locals.ingestContext as IngestContext;
+    const ingestContext = requestIngestContext(req, res.locals.ingestContext as IngestContext);
+    const startedAt = process.hrtime.bigint();
+    const bytes = serializedBytes(req.body);
     await publishToDurablePipeline(req.body, ingestContext);
     await markWebsiteLogReceived(ingestContext);
+    recordIngestMetrics('single', 1, bytes, startedAt);
     res.status(202).json({ accepted: true });
   } catch (error) {
     next(error);
@@ -103,49 +143,149 @@ async function ingestOne(req: express.Request, res: express.Response, next: expr
 
 async function ingestBulk(req: express.Request, res: express.Response, next: express.NextFunction) {
   try {
-    const ingestContext = res.locals.ingestContext as IngestContext;
+    const ingestContext = requestIngestContext(req, res.locals.ingestContext as IngestContext);
     const payloads = Array.isArray(req.body) ? req.body : [req.body];
-    const bounded = payloads.slice(0, 1000);
-    for (const payload of bounded) await publishToDurablePipeline(payload, ingestContext);
+    if (payloads.length === 0) throw new IngestHttpError(400, 'The batch must contain at least one event');
+    if (payloads.length > config.INGEST_MAX_BATCH_SIZE) {
+      throw new IngestHttpError(
+        413,
+        `Batch contains ${payloads.length} events; maximum is ${config.INGEST_MAX_BATCH_SIZE}`
+      );
+    }
+    const startedAt = process.hrtime.bigint();
+    const bytes = serializedBytes(req.body);
+    await publishConcurrently(payloads, ingestContext);
     await markWebsiteLogReceived(ingestContext);
-    res.status(202).json({ accepted: bounded.length });
+    recordIngestMetrics('json_bulk', payloads.length, bytes, startedAt);
+    res.status(202).json({ accepted: payloads.length });
   } catch (error) {
     next(error);
   }
 }
 
-app.post('/api/test/generate', async (req, res, next) => {
+async function ingestNdjson(req: express.Request, res: express.Response, next: express.NextFunction) {
   try {
-    const type = String(req.body?.type ?? 'normal');
-    const payloads = generateAttackSequence(type);
-    for (const payload of payloads) await publishToDurablePipeline(payload);
-    res.status(201).json({ generated: payloads.length, type });
+    if (!/^application\/(x-ndjson|ndjson)(?:;|$)/i.test(req.headers['content-type'] ?? '')) {
+      throw new IngestHttpError(415, 'NDJSON ingestion requires Content-Type: application/x-ndjson');
+    }
+    const contentEncoding = String(req.headers['content-encoding'] ?? 'identity').toLowerCase();
+    if (contentEncoding !== 'identity' && contentEncoding !== 'gzip') {
+      throw new IngestHttpError(415, `Unsupported Content-Encoding: ${contentEncoding}`);
+    }
+
+    const ingestContext = requestIngestContext(req, res.locals.ingestContext as IngestContext);
+    const startedAt = process.hrtime.bigint();
+    const decoder = new StringDecoder('utf8');
+    const inFlight = new Set<Promise<void>>();
+    let pending = '';
+    let totalBytes = 0;
+    let accepted = 0;
+    let malformed = 0;
+    let lineNumber = 0;
+
+    const enqueue = async (payload: unknown, context = ingestContext): Promise<void> => {
+      if (accepted >= config.INGEST_STREAM_MAX_EVENTS) {
+        throw new IngestHttpError(413, `NDJSON request exceeds ${config.INGEST_STREAM_MAX_EVENTS} events`);
+      }
+      accepted += 1;
+      const task = publishToDurablePipeline(payload, context).finally(() => inFlight.delete(task));
+      inFlight.add(task);
+      if (inFlight.size >= config.INGEST_PUBLISH_CONCURRENCY) await Promise.race(inFlight);
+    };
+
+    const processLine = async (line: string): Promise<void> => {
+      lineNumber += 1;
+      if (!line.trim()) return;
+      if (Buffer.byteLength(line) > config.INGEST_MAX_EVENT_BYTES) {
+        throw new IngestHttpError(413, `NDJSON line ${lineNumber} exceeds the per-event byte limit`);
+      }
+      try {
+        await enqueue(JSON.parse(line));
+      } catch (error) {
+        if (!(error instanceof SyntaxError)) throw error;
+        // Preserve malformed lines durably and force the JSON parser so the worker records an
+        // explicit parse-stage dead-letter event instead of silently treating it as plain text.
+        malformed += 1;
+        await enqueue(line, { ...ingestContext, parserOverride: 'json' });
+      }
+    };
+
+    const inputStream = contentEncoding === 'gzip' ? req.pipe(createGunzip()) : req;
+    for await (const chunk of inputStream) {
+      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      totalBytes += buffer.byteLength;
+      if (totalBytes > config.INGEST_STREAM_MAX_BYTES) {
+        throw new IngestHttpError(413, `NDJSON request exceeds ${config.INGEST_STREAM_MAX_BYTES} bytes`);
+      }
+      pending += decoder.write(buffer);
+      let newline = pending.indexOf('\n');
+      while (newline >= 0) {
+        const line = pending.slice(0, newline).replace(/\r$/, '');
+        pending = pending.slice(newline + 1);
+        await processLine(line);
+        newline = pending.indexOf('\n');
+      }
+    }
+    pending += decoder.end();
+    if (pending.trim()) await processLine(pending.replace(/\r$/, ''));
+    await Promise.all(inFlight);
+    if (accepted === 0) throw new IngestHttpError(400, 'NDJSON request did not contain any events');
+
+    await markWebsiteLogReceived(ingestContext);
+    recordIngestMetrics('ndjson', accepted, totalBytes, startedAt, malformed);
+    res.status(202).json({ accepted, malformedRoutedToDeadLetter: malformed });
   } catch (error) {
     next(error);
   }
-});
+}
 
-app.get('/api/reports/summary', async (req, res, next) => {
-  try {
-    const hours = Math.min(Math.max(Number(req.query.hours ?? 24), 1), 24 * 30);
-    const tenantId = await resolveDefaultTenantUuid(db);
-    res.json(await buildReportFromMySql(db, tenantId, hours));
-  } catch (error) {
-    next(error);
-  }
-});
+if (config.NODE_ENV !== 'production') {
+  app.post('/api/test/generate', async (req, res, next) => {
+    try {
+      const type = String(req.body?.type ?? 'normal');
+      const payloads = generateAttackSequence(type);
+      for (const payload of payloads) await publishToDurablePipeline(payload);
+      res.status(201).json({ generated: payloads.length, type });
+    } catch (error) {
+      next(error);
+    }
+  });
 
-app.post('/api/reports/generate', async (req, res, next) => {
+  app.get('/api/reports/summary', async (req, res, next) => {
+    try {
+      const hours = Math.min(Math.max(Number(req.query.hours ?? 24), 1), 24 * 30);
+      const tenantId = await resolveDefaultTenantUuid(db);
+      res.json(await buildReportFromMySql(db, tenantId, hours));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post('/api/reports/generate', async (req, res, next) => {
+    try {
+      const hours = Math.min(Math.max(Number(req.body?.hours ?? 24), 1), 24 * 30);
+      const tenantId = await resolveDefaultTenantUuid(db);
+      res.json(await buildReportFromMySql(db, tenantId, hours));
+    } catch (error) {
+      next(error);
+    }
+  });
+}
+
+io.use((socket, next) => {
+  const token = typeof socket.handshake.auth?.token === 'string' ? socket.handshake.auth.token : '';
   try {
-    const hours = Math.min(Math.max(Number(req.body?.hours ?? 24), 1), 24 * 30);
-    const tenantId = await resolveDefaultTenantUuid(db);
-    res.json(await buildReportFromMySql(db, tenantId, hours));
-  } catch (error) {
-    next(error);
+    const claims = verifyAccessToken(token, config.JWT_ACCESS_SECRET);
+    socket.data.user = claims;
+    next();
+  } catch {
+    next(new Error('Authentication required'));
   }
 });
 
 io.on('connection', (socket) => {
+  const tenantId = String(socket.data.user.tenantId);
+  void socket.join(`tenant:${tenantId}`);
   websocketConnections.inc();
   socket.emit('system:ready', { connectedAt: new Date().toISOString() });
   socket.on('disconnect', () => websocketConnections.dec());
@@ -163,23 +303,108 @@ interface IngestContext {
   websiteConnectionId?: string;
   tenantName?: string;
   sourceName?: string;
+  sourceType?: string;
+  integration?: string;
+  collector?: string;
+  parserOverride?: string;
 }
 
 async function publishToDurablePipeline(input: unknown, ingestContext: IngestContext = {}): Promise<void> {
+  validateIngestPayload(input);
   const source = typeof input === 'object' && input !== null ? (input as Record<string, unknown>).source : undefined;
   const payload =
     ingestContext.sourceName && input && typeof input === 'object' && !Array.isArray(input)
       ? { ...(input as Record<string, unknown>), source: ingestContext.sourceName }
       : input;
-  await broker.publish(subjectNames.logsRaw, {
+  const envelope = {
     tenantId: ingestContext.tenantName,
-    source: ingestContext.sourceName ?? (typeof source === 'string' ? source : 'demo-ingest-api'),
-    sourceType: 'application',
-    integration: ingestContext.websiteConnectionId
-      ? `website-http:${ingestContext.websiteConnectionId}`
-      : 'demo-api',
+    source: ingestContext.sourceName ?? (typeof source === 'string' ? source : config.INGEST_DEFAULT_SOURCE),
+    sourceType: ingestContext.sourceType ?? config.INGEST_DEFAULT_SOURCE_TYPE,
+    integration: ingestContext.integration ?? (
+      ingestContext.websiteConnectionId
+        ? `website-http:${ingestContext.websiteConnectionId}`
+        : config.INGEST_DEFAULT_INTEGRATION
+    ),
+    collector: ingestContext.collector,
+    parserOverride: ingestContext.parserOverride,
     payload
-  });
+  };
+  const msgId = createHash('sha256').update(JSON.stringify(envelope)).digest('hex');
+  await broker.publish(subjectNames.logsRaw, envelope, { msgId });
+}
+
+class IngestHttpError extends Error {
+  constructor(public readonly status: number, message: string) {
+    super(message);
+    this.name = 'IngestHttpError';
+  }
+}
+
+function serializedBytes(value: unknown): number {
+  try {
+    return Buffer.byteLength(JSON.stringify(value));
+  } catch {
+    throw new IngestHttpError(400, 'Payload is not JSON serializable');
+  }
+}
+
+function validateIngestPayload(value: unknown): void {
+  if (typeof value === 'string') {
+    if (!value.trim()) throw new IngestHttpError(400, 'Log event cannot be empty');
+  } else if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new IngestHttpError(400, 'Each log event must be a JSON object or non-empty text record');
+  }
+  const bytes = serializedBytes(value);
+  if (bytes > config.INGEST_MAX_EVENT_BYTES) {
+    throw new IngestHttpError(413, `Event is ${bytes} bytes; maximum is ${config.INGEST_MAX_EVENT_BYTES}`);
+  }
+}
+
+function requestIngestContext(req: express.Request, base: IngestContext): IngestContext {
+  const header = (name: string): string | undefined => {
+    const value = req.header(name)?.trim();
+    return value ? value.slice(0, 255) : undefined;
+  };
+  return {
+    ...base,
+    tenantName: base.tenantName ?? header(config.INGEST_TENANT_HEADER) ?? config.DEFAULT_TENANT_ID,
+    sourceName: base.sourceName ?? header(config.INGEST_SOURCE_HEADER),
+    sourceType: header(config.INGEST_SOURCE_TYPE_HEADER) ?? config.INGEST_DEFAULT_SOURCE_TYPE,
+    integration: base.websiteConnectionId
+      ? `website-http:${base.websiteConnectionId}`
+      : header(config.INGEST_INTEGRATION_HEADER) ?? config.INGEST_DEFAULT_INTEGRATION,
+    parserOverride: header(config.INGEST_PARSER_HEADER),
+    collector: header('x-log-collector')
+  };
+}
+
+async function publishConcurrently(payloads: unknown[], context: IngestContext): Promise<void> {
+  let cursor = 0;
+  const workers = Array.from(
+    { length: Math.min(config.INGEST_PUBLISH_CONCURRENCY, payloads.length) },
+    async () => {
+      while (cursor < payloads.length) {
+        const index = cursor;
+        cursor += 1;
+        await publishToDurablePipeline(payloads[index], context);
+      }
+    }
+  );
+  await Promise.all(workers);
+}
+
+function recordIngestMetrics(
+  transport: 'single' | 'json_bulk' | 'ndjson',
+  accepted: number,
+  bytes: number,
+  startedAt: bigint,
+  malformed = 0
+): void {
+  ingestEventsTotal.inc({ transport, outcome: 'accepted' }, accepted - malformed);
+  if (malformed > 0) ingestEventsTotal.inc({ transport, outcome: 'dead_letter' }, malformed);
+  ingestBytesTotal.inc({ transport }, bytes);
+  ingestBatchSize.observe({ transport }, accepted);
+  ingestPublishDuration.observe({ transport }, Number(process.hrtime.bigint() - startedAt) / 1e9);
 }
 
 async function markWebsiteLogReceived(ingestContext: IngestContext): Promise<void> {
@@ -213,7 +438,9 @@ async function verifyIngestKey(req: express.Request, res: express.Response, next
     if (!provided) return res.status(401).json({ error: `Invalid or missing ${headerName}` });
 
     if (configuredIngestKeys.some((key) => safelyEqualApiKeys(provided, key))) {
-      res.locals.ingestContext = {};
+      // Shared keys are deliberately pinned to one configured tenant. Cross-tenant ingestion
+      // must use a website/connection key whose tenant association is stored server-side.
+      res.locals.ingestContext = { tenantName: config.DEFAULT_TENANT_ID } satisfies IngestContext;
       return next();
     }
 
@@ -256,7 +483,11 @@ function verifyConnectionPath(req: express.Request, res: express.Response, next:
 }
 
 app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-  console.error(error);
+  logger.error({ err: error }, 'Request failed');
+  if (error instanceof IngestHttpError) return res.status(error.status).json({ error: error.message });
+  if (typeof error === 'object' && error && 'type' in error && error.type === 'entity.too.large') {
+    return res.status(413).json({ error: `Request body exceeds ${config.INGEST_BODY_LIMIT}` });
+  }
   if (error instanceof z.ZodError) return res.status(400).json({ error: 'Invalid request', issues: error.issues });
   res.status(500).json({ error: error instanceof Error ? error.message : 'Internal server error' });
 });
@@ -273,30 +504,35 @@ app.use((error: unknown, _req: express.Request, res: express.Response, _next: ex
 async function subscribeLiveFeeds(): Promise<void> {
   await broker.subscribeDurable(
     `${config.NATS_STREAM_PREFIX}_logs`,
-    'api-live-log-feed',
+    `api-live-log-feed-${liveFeedInstanceId}`,
     subjectNames.logsNormalized,
     async (data) => {
-      io.emit('log:new', canonicalDocumentToLegacyLogEvent(data as Record<string, any>));
+      const document = data as Record<string, any>;
+      const tenantId = await resolveDefaultTenantUuid(db, String(document.tenantId ?? 'default'));
+      io.to(`tenant:${tenantId}`).emit('log:new', canonicalDocumentToLegacyLogEvent(document));
     },
-    { deliverPolicy: 'new' }
+    { deliverPolicy: 'new', inactiveThresholdMs: 10 * 60 * 1000 }
   );
 
   await broker.subscribeDurable(
     `${config.NATS_STREAM_PREFIX}_events`,
-    'api-live-alert-feed',
+    `api-live-alert-feed-${liveFeedInstanceId}`,
     subjectNames.alertsCreated,
     async (data) => {
       const alertRow = data as typeof schema.alerts.$inferSelect;
       const [ruleRow] = await db.select({ ruleKey: schema.rules.ruleKey }).from(schema.rules).where(eq(schema.rules.id, alertRow.ruleId));
       const legacyAlert = alertRowToLegacyAlert(alertRow, ruleRow?.ruleKey ?? 'unknown');
-      io.emit('alert:new', legacyAlert);
+      io.to(`tenant:${alertRow.tenantId}`).emit('alert:new', legacyAlert);
       void forwardAlertToN8n(alertRow);
     },
-    { deliverPolicy: 'new' }
+    { deliverPolicy: 'new', inactiveThresholdMs: 10 * 60 * 1000 }
   );
 }
 
-async function connectBrokerWithRetry(maxAttempts = 10, delayMs = 2000): Promise<void> {
+async function connectBrokerWithRetry(
+  maxAttempts = config.NATS_CONNECT_MAX_ATTEMPTS,
+  delayMs = config.NATS_CONNECT_RETRY_MS
+): Promise<void> {
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
       await broker.connect();
@@ -330,7 +566,7 @@ async function main(): Promise<void> {
   await subscribeLiveFeeds();
 
   server.listen(port, () => {
-    logger.info({ port, frontendOrigin }, 'SIEM API listening');
+    logger.info({ port, allowedOrigins, trustProxyHops: config.TRUST_PROXY_HOPS }, 'SIEM API listening');
   });
 }
 

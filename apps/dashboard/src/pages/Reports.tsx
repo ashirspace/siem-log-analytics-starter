@@ -1,16 +1,13 @@
 import { useState } from 'react';
-import { api } from '../api';
 import { API_URL, apiV2, getAccessToken } from '../lib/apiClient';
-import type { ReportSummary } from '../types';
+import type { SocSummaryReport } from '../types-v2';
 
 /**
- * The executive-summary view here still generates from the legacy (now MySQL-backed, see
- * docs/IMPLEMENTATION_STATUS.md) v1 report endpoint for its on-page numbers. PDF export goes
- * through the real, persisted /api/v2/reports/* endpoints instead, since that's the path that
- * actually renders and stores a PDF file server-side (apps/api/src/lib/reports/render-pdf.ts).
+ * Both the on-screen report and persisted exports use authenticated, tenant-scoped v2
+ * endpoints backed by stored production data.
  */
 export function ReportsPage() {
-  const [report, setReport] = useState<ReportSummary | null>(null);
+  const [report, setReport] = useState<SocSummaryReport | null>(null);
   const [hours, setHours] = useState(24);
   const [busy, setBusy] = useState(false);
   const [pdfBusy, setPdfBusy] = useState(false);
@@ -20,7 +17,7 @@ export function ReportsPage() {
     setBusy(true);
     setError('');
     try {
-      setReport(await api.report(hours));
+      setReport(await apiV2<SocSummaryReport>(`/api/v2/reports/summary?hours=${hours}`));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to generate report');
     } finally {
@@ -158,10 +155,10 @@ function RankedList({ items }: { items: Array<{ name: string; count: number }> }
   );
 }
 
-function buildReportHtml(report: ReportSummary) {
+function buildReportHtml(report: SocSummaryReport) {
   const rows = (items: Array<{ name: string; count: number }>) =>
     items.map((item) => `<tr><td>${escapeHtml(item.name)}</td><td>${item.count}</td></tr>`).join('');
-  return `<!doctype html><html><head><meta charset="utf-8"><title>SIEM Security Report</title><style>body{font-family:Arial,sans-serif;max-width:900px;margin:40px auto;color:#172033}h1{color:#0b5cff}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}.card{border:1px solid #dce3ee;border-radius:12px;padding:16px}.card strong{font-size:32px;display:block}table{width:100%;border-collapse:collapse;margin:12px 0 24px}th,td{border-bottom:1px solid #e4e8ef;padding:10px;text-align:left}.meta{color:#64748b}.critical{color:#b91c1c}</style></head><body><p class="meta">Generated ${new Date(report.generatedAt).toLocaleString()}</p><h1>SIEM Security Analysis Report</h1><p>${escapeHtml(report.executiveSummary)}</p><div class="grid"><div class="card"><span>Events</span><strong>${report.totalEvents}</strong></div><div class="card"><span>Alerts</span><strong>${report.totalAlerts}</strong></div><div class="card"><span>Critical</span><strong class="critical">${report.criticalAlerts}</strong></div></div><h2>Severity distribution</h2><table><tbody>${Object.entries(report.severityCounts).map(([name, count]) => `<tr><td>${name}</td><td>${count}</td></tr>`).join('')}</tbody></table><h2>Top rules</h2><table><tbody>${rows(report.topRules)}</tbody></table><h2>Top source IPs</h2><table><tbody>${rows(report.topSourceIps)}</tbody></table><h2>Recommendations</h2><ol>${report.recommendations.map((item) => `<li>${escapeHtml(item)}</li>`).join('')}</ol></body></html>`;
+  return `<!doctype html><html><head><meta charset="utf-8"><title>SIEM Security Report</title><style>body{font-family:Arial,sans-serif;max-width:900px;margin:40px auto;color:#172033}h1{color:#0b5cff}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}.card{border:1px solid #dce3ee;border-radius:12px;padding:16px}.card strong{font-size:32px;display:block}table{width:100%;border-collapse:collapse;margin:12px 0 24px}th,td{border-bottom:1px solid #e4e8ef;padding:10px;text-align:left}.meta{color:#64748b}.critical{color:#b91c1c}</style></head><body><p class="meta">Generated ${new Date(report.generatedAt).toLocaleString()}</p><h1>SIEM Security Analysis Report</h1><p>${escapeHtml(report.executiveSummary)}</p><div class="grid"><div class="card"><span>Events</span><strong>${report.totalEvents}</strong></div><div class="card"><span>Alerts</span><strong>${report.totalAlerts}</strong></div><div class="card"><span>Critical</span><strong class="critical">${report.criticalAlerts}</strong></div></div><h2>Top rules</h2><table><tbody>${rows(report.topRules)}</tbody></table><h2>Top source IPs</h2><table><tbody>${rows(report.topSourceIps)}</tbody></table><h2>Recommendations</h2><ol>${report.recommendations.map((item) => `<li>${escapeHtml(item)}</li>`).join('')}</ol></body></html>`;
 }
 
 function escapeHtml(value: string) {

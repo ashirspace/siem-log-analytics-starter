@@ -11,7 +11,8 @@ import {
   malwareKeywordRule,
   localAdminCreatedRule,
   privilegedGroupAddedRule,
-  suspiciousServiceCreatedRule
+  suspiciousServiceCreatedRule,
+  anonymizedSensitiveAccessRule
 } from '../rules/pattern-rules.js';
 
 const ctx = buildContext();
@@ -25,6 +26,11 @@ describe('WEB-SQLI-001', () => {
   it('does not fire on a normal query string (negative)', async () => {
     const event = buildEvent({ event: { type: 'web' }, http: { url: '/search?q=laptops' } });
     expect(await sqlInjectionRule.evaluate(event, ctx)).toBeNull();
+  });
+
+  it('detects a percent-encoded SQL injection payload', async () => {
+    const event = buildEvent({ event: { type: 'web' }, http: { url: '/search?q=%27%20OR%201%3D1--' } });
+    expect(await sqlInjectionRule.evaluate(event, ctx)).not.toBeNull();
   });
 
   it('does not fire on a non-web event even with a matching string (boundary)', async () => {
@@ -167,5 +173,34 @@ describe('PROC-SUSPICIOUS-SERVICE-001', () => {
   it('does not fire on an unrelated process action (negative)', async () => {
     const event = buildEvent({ event: { action: 'process-created' } });
     expect(await suspiciousServiceCreatedRule.evaluate(event, ctx)).toBeNull();
+  });
+});
+
+describe('WEB-ANONYMIZED-SENSITIVE-ACCESS-001', () => {
+  it('fires on failed Tor access to an authentication endpoint', async () => {
+    const event = buildEvent({
+      event: { type: 'authentication', outcome: 'failure' },
+      network: { sourceIp: '198.51.100.40', connectionType: 'tor' },
+      http: { path: '/connect/token', url: '/connect/token', statusCode: 401 }
+    });
+    expect(await anonymizedSensitiveAccessRule.evaluate(event, ctx)).not.toBeNull();
+  });
+
+  it('does not treat successful VPN use as an attack', async () => {
+    const event = buildEvent({
+      event: { type: 'authentication', outcome: 'success' },
+      network: { sourceIp: '198.51.100.41', connectionType: 'vpn' },
+      http: { path: '/connect/token', url: '/connect/token', statusCode: 200 }
+    });
+    expect(await anonymizedSensitiveAccessRule.evaluate(event, ctx)).toBeNull();
+  });
+
+  it('does not fire on failed proxy traffic to a non-sensitive endpoint', async () => {
+    const event = buildEvent({
+      event: { type: 'web', outcome: 'failure' },
+      network: { sourceIp: '198.51.100.42', connectionType: 'proxy' },
+      http: { path: '/news/article', url: '/news/article', statusCode: 404 }
+    });
+    expect(await anonymizedSensitiveAccessRule.evaluate(event, ctx)).toBeNull();
   });
 });

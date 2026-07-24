@@ -6,6 +6,7 @@ export const CANONICAL_SCHEMA_VERSION = '1.0.0';
 const nullableString = z.string().nullable().default(null);
 const nullableNumber = z.number().nullable().default(null);
 const nullableBool = z.boolean().default(false);
+export const connectionTypeSchema = z.enum(['direct', 'third_party', 'vpn', 'proxy', 'tor', 'bot', 'unknown']);
 
 const hostSchema = z.object({
   id: nullableString,
@@ -36,7 +37,8 @@ const networkSchema = z.object({
   destinationIp: nullableString,
   destinationPort: nullableNumber,
   protocol: nullableString,
-  direction: nullableString
+  direction: nullableString,
+  connectionType: connectionTypeSchema.nullable().default(null)
 });
 
 const httpSchema = z.object({
@@ -71,7 +73,8 @@ const geoSchema = z.object({
   region: nullableString,
   city: nullableString,
   latitude: nullableNumber,
-  longitude: nullableNumber
+  longitude: nullableNumber,
+  accuracyRadiusKm: nullableNumber
 });
 
 const threatSchema = z.object({

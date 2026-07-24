@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import type express from 'express';
 import { z } from 'zod';
 import { schema, type Database } from '@siem/database';
-import { desc, eq } from 'drizzle-orm';
+import { and, desc, eq } from 'drizzle-orm';
 import { requireAuth, requirePermission } from '../auth/middleware.js';
 import { buildSocSummaryReport } from '../lib/reports/soc-summary.js';
 import { buildIncidentReport } from '../lib/reports/incident-report.js';
@@ -96,7 +96,15 @@ export function registerReportRoutes(app: express.Express, config: ReportRoutesC
 
   app.get('/api/v2/reports/:id/download', auth, requirePermission('reports:read'), async (req, res, next) => {
     try {
-      const [reportRow] = await config.db.select().from(schema.reports).where(eq(schema.reports.id, String(req.params.id)));
+      const [reportRow] = await config.db
+        .select()
+        .from(schema.reports)
+        .where(
+          and(
+            eq(schema.reports.id, String(req.params.id)),
+            eq(schema.reports.tenantId, req.user!.tenantId)
+          )
+        );
       if (!reportRow || !reportRow.filePath || !fs.existsSync(reportRow.filePath)) {
         return res.status(404).json({ error: 'Report file not found' });
       }
@@ -110,7 +118,7 @@ export function registerReportRoutes(app: express.Express, config: ReportRoutesC
   app.post('/api/v2/incidents/:id/report', auth, requirePermission('incidents:read'), async (req, res, next) => {
     try {
       const { format } = incidentReportSchema.parse(req.body ?? {});
-      const report = await buildIncidentReport(config.db, String(req.params.id));
+      const report = await buildIncidentReport(config.db, String(req.params.id), req.user!.tenantId);
       if (!report) return res.status(404).json({ error: 'Incident not found' });
 
       const content: string | Buffer = format === 'pdf' ? await renderIncidentReportPdf(report) : renderIncidentReportHtml(report);

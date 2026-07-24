@@ -33,6 +33,37 @@ export class MySqlCorrelationProvider implements CorrelationProvider {
       .onDuplicateKeyUpdate({ set: { windowStart: now, windowEnd, count: 1, updatedAt: now } });
   }
 
+  async tryAcquireSuppression(tenantId: string, key: string, suppressionWindowSeconds: number): Promise<boolean> {
+    return this.db.transaction(async (tx) => {
+      const now = new Date();
+      const [row] = await tx
+        .select()
+        .from(schema.correlationState)
+        .where(and(eq(schema.correlationState.tenantId, tenantId), eq(schema.correlationState.key, key)))
+        .for('update');
+      if (row?.windowEnd && row.windowEnd.getTime() > now.getTime()) return false;
+
+      const windowEnd = new Date(now.getTime() + Math.max(1, suppressionWindowSeconds) * 1000);
+      if (row) {
+        await tx
+          .update(schema.correlationState)
+          .set({ windowStart: now, windowEnd, count: 1, updatedAt: now })
+          .where(eq(schema.correlationState.id, row.id));
+      } else {
+        await tx
+          .insert(schema.correlationState)
+          .values({ tenantId, key, windowStart: now, windowEnd, count: 1, state: {} });
+      }
+      return true;
+    });
+  }
+
+  async releaseSuppression(tenantId: string, key: string): Promise<void> {
+    await this.db
+      .delete(schema.correlationState)
+      .where(and(eq(schema.correlationState.tenantId, tenantId), eq(schema.correlationState.key, key)));
+  }
+
   async getState<T>(tenantId: string, key: string): Promise<T | undefined> {
     const [row] = await this.db
       .select()

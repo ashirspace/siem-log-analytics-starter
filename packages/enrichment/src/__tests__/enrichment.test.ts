@@ -17,8 +17,13 @@ describe('isPrivateOrReservedIp', () => {
     expect(isPrivateOrReservedIp('127.0.0.1')).toBe(true);
   });
 
-  it('does not flag a public IP as private', () => {
-    expect(isPrivateOrReservedIp('203.0.113.5')).toBe(false);
+  it('does not flag a globally routable public IP as private', () => {
+    expect(isPrivateOrReservedIp('8.8.8.8')).toBe(false);
+  });
+
+  it('flags documentation and IPv4-mapped private addresses as reserved', () => {
+    expect(isPrivateOrReservedIp('203.0.113.5')).toBe(true);
+    expect(isPrivateOrReservedIp('::ffff:127.0.0.1')).toBe(true);
   });
 
   it('flags IPv6 loopback and link-local', () => {
@@ -90,9 +95,8 @@ describe('threat intel providers', () => {
     expect((await provider.hash('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')).length).toBeGreaterThan(0);
   });
 
-  it('createThreatIntelProvider falls back to none for an unimplemented remote provider', async () => {
-    const provider = createThreatIntelProvider('otx', dataRoot);
-    expect(await provider.ip('203.0.113.66')).toEqual([]);
+  it('createThreatIntelProvider fails closed for an unimplemented remote provider', () => {
+    expect(() => createThreatIntelProvider('otx', dataRoot)).toThrow(/not implemented/);
   });
 });
 
@@ -104,7 +108,23 @@ describe('geoip providers', () => {
 
   it('MaxMindLocalGeoIpProvider fails safe (returns null) when no db path is configured', async () => {
     const provider = new MaxMindLocalGeoIpProvider(undefined);
+    expect(await provider.lookup('8.8.8.8')).toBeNull();
+  });
+
+  it('MaxMindLocalGeoIpProvider skips local and reserved IPs before opening a database', async () => {
+    const errors: unknown[] = [];
+    const provider = new MaxMindLocalGeoIpProvider('/does/not/exist.mmdb', (error) => errors.push(error));
+    expect(await provider.lookup('127.0.0.1')).toBeNull();
     expect(await provider.lookup('203.0.113.5')).toBeNull();
+    expect(errors).toHaveLength(0);
+  });
+
+  it('MaxMindLocalGeoIpProvider reports an unreadable database once and fails safe', async () => {
+    const errors: unknown[] = [];
+    const provider = new MaxMindLocalGeoIpProvider('/does/not/exist.mmdb', (error) => errors.push(error));
+    expect(await provider.lookup('8.8.8.8')).toBeNull();
+    expect(await provider.lookup('1.1.1.1')).toBeNull();
+    expect(errors).toHaveLength(1);
   });
 
   it('createGeoIpProvider defaults to none for an unrecognized value', () => {

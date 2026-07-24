@@ -21,17 +21,26 @@ export interface ParsedFields {
   action?: string;
   outcome?: string;
   eventCode?: string;
+  userId?: string;
   user?: string;
   userDomain?: string;
   sourceIp?: string;
   destinationIp?: string;
+  connectionType?: string;
+  country?: string;
+  region?: string;
+  city?: string;
   processName?: string;
   processCommandLine?: string;
   httpMethod?: string;
+  httpUserAgent?: string;
   statusCode?: number;
   url?: string;
   message: string;
+  labels?: Record<string, string>;
   tags?: string[];
+  traceId?: string;
+  requestId?: string;
   raw?: unknown;
 }
 

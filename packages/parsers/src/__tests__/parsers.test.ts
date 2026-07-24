@@ -6,6 +6,7 @@ import { linuxAuthParser } from '../parsers/linux-auth-parser.js';
 import { nginxAccessParser } from '../parsers/nginx-access-parser.js';
 import { genericKvParser } from '../parsers/generic-kv-parser.js';
 import { fallbackTextParser } from '../parsers/fallback-text-parser.js';
+import { abpAuditParser } from '../parsers/abp-audit-parser.js';
 
 const registry = new ParserRegistry();
 
@@ -19,6 +20,71 @@ describe('json parser', () => {
 
   it('does not match a non-JSON string (negative)', () => {
     expect(jsonParser.canParse('plain text line', {})).toBe(false);
+  });
+
+  it('parses connection type and nested geographical metadata', () => {
+    const result = jsonParser.parse(
+      {
+        message: 'authentication failed',
+        network: { connectionType: 'vpn' },
+        geo: { country: 'India', region: 'Karnataka', city: 'Bengaluru' }
+      },
+      {}
+    );
+    expect(result.connectionType).toBe('vpn');
+    expect(result.country).toBe('India');
+    expect(result.region).toBe('Karnataka');
+    expect(result.city).toBe('Bengaluru');
+  });
+});
+
+describe('ABP audit parser', () => {
+  const audit = {
+    ApplicationName: 'abp-live-api',
+    UserId: '2fced914-0e5c-4f70-a1bc-acde200f9123',
+    UserName: 'editor@example.test',
+    TenantName: 'newsroom',
+    ExecutionTime: '2026-07-24T12:30:00Z',
+    ExecutionDuration: 184,
+    ClientIpAddress: '198.51.100.20',
+    CorrelationId: 'corr-123',
+    BrowserInfo: 'Mozilla/5.0',
+    HttpMethod: 'POST',
+    HttpStatusCode: 401,
+    Url: '/connect/token',
+    Actions: [{ ServiceName: 'IdentitySessionAppService', MethodName: 'LoginAsync' }],
+    EntityChanges: [],
+    Exceptions: [],
+    ExtraProperties: { ConnectionType: 'vpn', RequestId: 'req-123' }
+  };
+
+  it('preserves ABP request, actor, target, correlation and network facts', () => {
+    expect(abpAuditParser.canParse(audit, {})).toBe(true);
+    const result = abpAuditParser.parse(audit, {});
+    expect(result).toMatchObject({
+      source: 'abp-live-api',
+      sourceType: 'abp-audit',
+      eventType: 'authentication',
+      action: 'IdentitySessionAppService.LoginAsync',
+      outcome: 'failure',
+      severity: 'medium',
+      user: 'editor@example.test',
+      sourceIp: '198.51.100.20',
+      connectionType: 'vpn',
+      httpMethod: 'POST',
+      statusCode: 401,
+      url: '/connect/token',
+      traceId: 'corr-123',
+      requestId: 'req-123'
+    });
+  });
+
+  it('does not claim a generic JSON record is an ABP audit record', () => {
+    expect(abpAuditParser.canParse({ message: 'ordinary application log', level: 'info' }, {})).toBe(false);
+  });
+
+  it('is selected before the generic JSON parser', () => {
+    expect(registry.parse(audit, {}).parserName).toBe('abp-audit');
   });
 });
 

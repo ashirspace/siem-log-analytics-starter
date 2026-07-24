@@ -52,4 +52,18 @@ describe('loadConfig', () => {
   it('requires a webhook URL whenever n8n delivery is enabled', () => {
     expect(() => loadConfig({ ...requiredConfig, N8N_ENABLED: 'true' })).toThrow(/N8N_ALERT_WEBHOOK_URL/);
   });
+
+  it('rejects bundled demonstration threat intelligence in production', () => {
+    expect(() =>
+      loadConfig({
+        ...requiredConfig,
+        NODE_ENV: 'production',
+        DATABASE_URL: 'mysql://production-user:production-password@db.internal:3306/siem',
+        INGEST_API_KEY: 'a-production-ingest-key',
+        JWT_ACCESS_SECRET: 'a-unique-access-secret-that-is-long-enough',
+        JWT_REFRESH_SECRET: 'a-unique-refresh-secret-that-is-long-enough',
+        THREAT_INTEL_PROVIDER: 'local'
+      })
+    ).toThrow(/bundled local threat-intelligence fixtures/);
+  });
 });

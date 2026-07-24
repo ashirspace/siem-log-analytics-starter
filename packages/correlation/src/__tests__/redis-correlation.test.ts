@@ -21,10 +21,16 @@ class FakeRedis {
     return this.store.get(key)?.value ?? null;
   }
 
-  async set(key: string, value: string, mode?: string, ttlSeconds?: number): Promise<'OK'> {
+  async set(key: string, value: string, mode?: string, ttlSeconds?: number, condition?: string): Promise<'OK' | null> {
+    this.evictIfExpired(key);
+    if (condition === 'NX' && this.store.has(key)) return null;
     const expiresAt = mode === 'EX' && ttlSeconds ? Date.now() + ttlSeconds * 1000 : undefined;
     this.store.set(key, { value, expiresAt });
     return 'OK';
+  }
+
+  async del(key: string): Promise<number> {
+    return this.store.delete(key) ? 1 : 0;
   }
 
   private evictIfExpired(key: string): void {
@@ -47,6 +53,14 @@ describe('RedisCorrelationProvider', () => {
     const provider = new RedisCorrelationProvider(new FakeRedis() as unknown as Redis);
     await provider.recordFire('tenant-1', 'rule:actor', 60);
     expect(await provider.isSuppressed('tenant-1', 'rule:actor')).toBe(true);
+  });
+
+  it('allows only one atomic suppression claim and can release it after a failed write', async () => {
+    const provider = new RedisCorrelationProvider(new FakeRedis() as unknown as Redis);
+    expect(await provider.tryAcquireSuppression('tenant-1', 'rule:actor', 60)).toBe(true);
+    expect(await provider.tryAcquireSuppression('tenant-1', 'rule:actor', 60)).toBe(false);
+    await provider.releaseSuppression('tenant-1', 'rule:actor');
+    expect(await provider.tryAcquireSuppression('tenant-1', 'rule:actor', 60)).toBe(true);
   });
 
   it('expires suppression after the TTL elapses', async () => {

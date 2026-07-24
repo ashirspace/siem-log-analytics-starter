@@ -7,6 +7,7 @@ import { nginxAccessParser } from './parsers/nginx-access-parser.js';
 import { syslogParser } from './parsers/syslog-parser.js';
 import { genericKvParser } from './parsers/generic-kv-parser.js';
 import { fallbackTextParser } from './parsers/fallback-text-parser.js';
+import { abpAuditParser } from './parsers/abp-audit-parser.js';
 
 /**
  * Order matters: more specific parsers must be checked before more general ones (windows/
@@ -14,6 +15,7 @@ import { fallbackTextParser } from './parsers/fallback-text-parser.js';
  * be last since it matches everything.
  */
 export const DEFAULT_PARSERS: Parser[] = [
+  abpAuditParser,
   windowsEventParser,
   linuxAuthParser,
   nginxAccessParser,

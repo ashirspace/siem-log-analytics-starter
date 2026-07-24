@@ -74,4 +74,44 @@ describe('normalizeToCanonicalEvent', () => {
     const event = normalizeToCanonicalEvent({ message: 'x', severity: 'fatal' }, meta);
     expect(event.event.severity).toBe('critical');
   });
+
+  it('preserves normalized connection and geographical metadata', () => {
+    const event = normalizeToCanonicalEvent(
+      {
+        message: 'login failed',
+        connectionType: 'third-party',
+        country: 'India',
+        region: 'Maharashtra',
+        city: 'Mumbai'
+      },
+      meta
+    );
+    expect(event.network.connectionType).toBe('third_party');
+    expect(event.geo).toMatchObject({
+      country: 'India',
+      region: 'Maharashtra',
+      city: 'Mumbai'
+    });
+  });
+
+  it('preserves investigation identifiers, labels and HTTP client context', () => {
+    const event = normalizeToCanonicalEvent(
+      {
+        message: 'request rejected',
+        userId: 'user-42',
+        httpUserAgent: 'ABP-Live-Mobile/1.0',
+        connectionType: 'tor',
+        labels: { 'abp.correlation_id': 'corr-42' },
+        traceId: 'corr-42',
+        requestId: 'req-42'
+      },
+      meta
+    );
+    expect(event.user.id).toBe('user-42');
+    expect(event.http.userAgent).toBe('ABP-Live-Mobile/1.0');
+    expect(event.network.connectionType).toBe('tor');
+    expect(event.labels['abp.correlation_id']).toBe('corr-42');
+    expect(event.traceId).toBe('corr-42');
+    expect(event.requestId).toBe('req-42');
+  });
 });

@@ -1,4 +1,5 @@
 export type Severity = 'info' | 'low' | 'medium' | 'high' | 'critical';
+export type ConnectionType = 'direct' | 'third_party' | 'vpn' | 'proxy' | 'tor' | 'bot' | 'unknown';
 
 export interface LogEvent {
   id: string;
@@ -16,6 +17,11 @@ export interface LogEvent {
   user?: string;
   sourceIp?: string;
   destinationIp?: string;
+  connectionType: ConnectionType;
+  country?: string;
+  region?: string;
+  city?: string;
+  geoAccuracyRadiusKm?: number;
   processName?: string;
   statusCode?: number;
   url?: string;

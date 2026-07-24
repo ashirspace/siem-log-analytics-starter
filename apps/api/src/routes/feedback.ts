@@ -100,20 +100,34 @@ export function registerFeedbackRoutes(app: express.Express, config: FeedbackRou
     try {
       const { status } = reviewSchema.parse(req.body);
       const recommendationId = String(req.params.id);
-      const [existing] = await config.db
-        .select()
+      const [existingResult] = await config.db
+        .select({ recommendation: schema.tuningRecommendations })
         .from(schema.tuningRecommendations)
-        .where(eq(schema.tuningRecommendations.id, recommendationId));
+        .innerJoin(schema.rules, eq(schema.tuningRecommendations.ruleId, schema.rules.id))
+        .where(
+          and(
+            eq(schema.tuningRecommendations.id, recommendationId),
+            eq(schema.rules.tenantId, req.user!.tenantId)
+          )
+        );
+      const existing = existingResult?.recommendation;
       if (!existing) return res.status(404).json({ error: 'Tuning recommendation not found' });
 
       await config.db
         .update(schema.tuningRecommendations)
         .set({ status, reviewedBy: req.user!.sub })
         .where(eq(schema.tuningRecommendations.id, recommendationId));
-      const [updated] = await config.db
-        .select()
+      const [updatedResult] = await config.db
+        .select({ recommendation: schema.tuningRecommendations })
         .from(schema.tuningRecommendations)
-        .where(eq(schema.tuningRecommendations.id, recommendationId));
+        .innerJoin(schema.rules, eq(schema.tuningRecommendations.ruleId, schema.rules.id))
+        .where(
+          and(
+            eq(schema.tuningRecommendations.id, recommendationId),
+            eq(schema.rules.tenantId, req.user!.tenantId)
+          )
+        );
+      const updated = updatedResult?.recommendation;
       if (!updated) return res.status(500).json({ error: 'Failed to reload tuning recommendation' });
 
       await recordAudit(config.db, {

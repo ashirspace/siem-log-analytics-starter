@@ -1,7 +1,7 @@
 import type express from 'express';
 import { z } from 'zod';
 import { schema, type Database } from '@siem/database';
-import { desc, eq } from 'drizzle-orm';
+import { and, desc, eq } from 'drizzle-orm';
 import { requireAuth, requirePermission } from '../auth/middleware.js';
 import { recordAudit } from '../lib/audit.js';
 
@@ -53,7 +53,10 @@ export function registerRuleRoutes(app: express.Express, config: RuleRoutesConfi
 
   app.get('/api/v2/rules/:id', auth, requirePermission('rules:read'), async (req, res, next) => {
     try {
-      const [rule] = await config.db.select().from(schema.rules).where(eq(schema.rules.id, String(req.params.id)));
+      const [rule] = await config.db
+        .select()
+        .from(schema.rules)
+        .where(and(eq(schema.rules.id, String(req.params.id)), eq(schema.rules.tenantId, req.user!.tenantId)));
       if (!rule) return res.status(404).json({ error: 'Rule not found' });
 
       const feedbackRows = await config.db.select().from(schema.feedback).where(eq(schema.feedback.ruleId, rule.id));
@@ -71,11 +74,17 @@ export function registerRuleRoutes(app: express.Express, config: RuleRoutesConfi
   app.get('/api/v2/rules/:id/versions', auth, requirePermission('rules:read'), async (req, res, next) => {
     try {
       const rows = await config.db
-        .select()
+        .select({ version: schema.ruleVersions })
         .from(schema.ruleVersions)
-        .where(eq(schema.ruleVersions.ruleId, String(req.params.id)))
+        .innerJoin(schema.rules, eq(schema.ruleVersions.ruleId, schema.rules.id))
+        .where(
+          and(
+            eq(schema.ruleVersions.ruleId, String(req.params.id)),
+            eq(schema.rules.tenantId, req.user!.tenantId)
+          )
+        )
         .orderBy(desc(schema.ruleVersions.createdAt));
-      res.json(rows);
+      res.json(rows.map((row) => row.version));
     } catch (error) {
       next(error);
     }
@@ -84,7 +93,10 @@ export function registerRuleRoutes(app: express.Express, config: RuleRoutesConfi
   app.post('/api/v2/rules/:id/versions', auth, requirePermission('rules:write'), async (req, res, next) => {
     try {
       const changes = proposedEditSchema.parse(req.body);
-      const [rule] = await config.db.select().from(schema.rules).where(eq(schema.rules.id, String(req.params.id)));
+      const [rule] = await config.db
+        .select()
+        .from(schema.rules)
+        .where(and(eq(schema.rules.id, String(req.params.id)), eq(schema.rules.tenantId, req.user!.tenantId)));
       if (!rule) return res.status(404).json({ error: 'Rule not found' });
 
       const [versionId] = await config.db
@@ -116,7 +128,17 @@ export function registerRuleRoutes(app: express.Express, config: RuleRoutesConfi
   app.patch('/api/v2/rule-versions/:versionId', auth, requirePermission('rules:approve'), async (req, res, next) => {
     try {
       const { status } = reviewSchema.parse(req.body);
-      const [version] = await config.db.select().from(schema.ruleVersions).where(eq(schema.ruleVersions.id, String(req.params.versionId)));
+      const [versionResult] = await config.db
+        .select({ version: schema.ruleVersions })
+        .from(schema.ruleVersions)
+        .innerJoin(schema.rules, eq(schema.ruleVersions.ruleId, schema.rules.id))
+        .where(
+          and(
+            eq(schema.ruleVersions.id, String(req.params.versionId)),
+            eq(schema.rules.tenantId, req.user!.tenantId)
+          )
+        );
+      const version = versionResult?.version;
       if (!version) return res.status(404).json({ error: 'Rule version not found' });
       if (version.status !== 'pending') return res.status(409).json({ error: `This version is already ${version.status}` });
 
@@ -132,7 +154,7 @@ export function registerRuleRoutes(app: express.Express, config: RuleRoutesConfi
         await config.db
           .update(schema.rules)
           .set({ ...definition.changes, currentVersion: version.version, updatedAt: new Date() })
-          .where(eq(schema.rules.id, version.ruleId));
+          .where(and(eq(schema.rules.id, version.ruleId), eq(schema.rules.tenantId, req.user!.tenantId)));
       }
 
       await recordAudit(config.db, {

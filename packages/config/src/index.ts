@@ -11,8 +11,10 @@ export const envSchema = z.object({
   DASHBOARD_PORT: z.coerce.number().int().positive().default(5173),
   WORKER_HEALTH_PORT: z.coerce.number().int().positive().default(9100),
   WORKER_MODE: z.enum(['pipeline', 'parser', 'enrichment', 'detection', 'report']).default('pipeline'),
+  WORKER_CONCURRENCY: z.coerce.number().int().positive().max(128).default(8),
   APP_BASE_URL: z.string().default('http://localhost:4000'),
   CORS_ORIGINS: z.string().default('http://localhost:5173'),
+  TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(10).default(0),
 
   DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),
 
@@ -28,6 +30,10 @@ export const envSchema = z.object({
   NATS_MAX_RECONNECT_ATTEMPTS: z.coerce.number().int().default(-1),
   NATS_DUPLICATE_WINDOW_MS: z.coerce.number().int().positive().default(120_000),
   NATS_MAX_BACKOFF_MS: z.coerce.number().int().positive().default(30_000),
+  NATS_STREAM_REPLICAS: z.coerce.number().int().min(1).max(5).default(1),
+  NATS_STREAM_MAX_AGE_SECONDS: z.coerce.number().int().positive().default(7 * 24 * 60 * 60),
+  NATS_STREAM_MAX_BYTES: z.coerce.number().int().default(-1),
+  NATS_CONSUMER_MAX_ACK_PENDING: z.coerce.number().int().positive().default(2000),
 
   JWT_ACCESS_SECRET: z.string().min(16, 'JWT_ACCESS_SECRET must contain at least 16 characters'),
   JWT_REFRESH_SECRET: z.string().min(16, 'JWT_REFRESH_SECRET must contain at least 16 characters'),
@@ -133,7 +139,13 @@ export const envSchema = z.object({
   INGEST_DEFAULT_SOURCE_TYPE: z.string().min(1).default('application'),
   INGEST_DEFAULT_INTEGRATION: z.string().min(1).default('http-json'),
   INGEST_MAX_BATCH_SIZE: z.coerce.number().int().positive().max(10_000).default(1000),
-  INGEST_BODY_LIMIT: z.string().min(1).default('2mb')
+  INGEST_BODY_LIMIT: z.string().min(1).default('16mb'),
+  INGEST_PUBLISH_CONCURRENCY: z.coerce.number().int().positive().max(256).default(32),
+  // Keep comfortably below NATS' default 1 MiB maximum because the raw-message envelope and
+  // protocol headers also count toward the broker message size.
+  INGEST_MAX_EVENT_BYTES: z.coerce.number().int().positive().max(950_000).default(900_000),
+  INGEST_STREAM_MAX_BYTES: z.coerce.number().int().positive().default(256 * 1024 * 1024),
+  INGEST_STREAM_MAX_EVENTS: z.coerce.number().int().positive().max(1_000_000).default(100_000)
 }).superRefine((config, context) => {
   const configuredKeys = [
     ...(config.INGEST_API_KEYS?.split(',') ?? []),
@@ -153,6 +165,13 @@ export const envSchema = z.object({
   }
   if (config.NODE_ENV === 'production' && /mysql:\/\/siem:siem@/i.test(config.DATABASE_URL)) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['DATABASE_URL'], message: 'Production database credentials must not use the development defaults' });
+  }
+  if (config.NODE_ENV === 'production' && config.THREAT_INTEL_PROVIDER === 'local') {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['THREAT_INTEL_PROVIDER'],
+      message: 'The bundled local threat-intelligence fixtures are not allowed in production; use none until a licensed feed adapter is configured'
+    });
   }
   if (config.N8N_ENABLED && !config.N8N_ALERT_WEBHOOK_URL && !config.N8N_WEBHOOK_URL) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['N8N_ALERT_WEBHOOK_URL'], message: 'An n8n webhook URL is required when N8N_ENABLED=true' });

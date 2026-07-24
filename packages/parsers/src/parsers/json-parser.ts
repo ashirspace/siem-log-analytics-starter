@@ -19,6 +19,12 @@ function asNumber(value: unknown): number | undefined {
   return Number.isNaN(num) ? undefined : num;
 }
 
+function asRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
 /**
  * Handles structured JSON application logs (spec §9 "Node.js; Python; Java; REST APIs") and
  * doubles as the generic fallback for any already-parsed object body, since most sources this
@@ -41,17 +47,24 @@ export const jsonParser: Parser = {
     let record: Record<string, unknown>;
     if (typeof input === 'string') {
       try {
-        record = JSON.parse(input) as Record<string, unknown>;
+        const parsed = JSON.parse(input) as unknown;
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          throw new ParseError('json', 'JSON input must be an object');
+        }
+        record = parsed as Record<string, unknown>;
       } catch (error) {
+        if (error instanceof ParseError) throw error;
         throw new ParseError('json', 'Input is not valid JSON', error);
       }
-    } else if (input && typeof input === 'object') {
+    } else if (input && typeof input === 'object' && !Array.isArray(input)) {
       record = input as Record<string, unknown>;
     } else {
       throw new ParseError('json', 'Input is neither an object nor a JSON string');
     }
 
     const message = asString(firstOf(record, ['message', 'log', 'msg'])) ?? JSON.stringify(record);
+    const network = asRecord(record.network);
+    const geo = asRecord(record.geo);
 
     return {
       timestamp: asString(firstOf(record, ['timestamp', 'time', '@timestamp'])),
@@ -68,6 +81,13 @@ export const jsonParser: Parser = {
       user: asString(firstOf(record, ['user', 'username', 'userName'])),
       sourceIp: asString(firstOf(record, ['sourceIp', 'src_ip', 'clientIp', 'ip'])),
       destinationIp: asString(firstOf(record, ['destinationIp', 'dest_ip'])),
+      connectionType: asString(
+        firstOf(record, ['connectionType', 'connection_type', 'networkType'])
+        ?? firstOf(network, ['connectionType', 'connection_type', 'type'])
+      ),
+      country: asString(record.country ?? geo.country),
+      region: asString(record.region ?? geo.region),
+      city: asString(record.city ?? geo.city),
       processName: asString(firstOf(record, ['processName', 'process'])),
       processCommandLine: asString(firstOf(record, ['commandLine', 'cmdline'])),
       httpMethod: asString(record.method),

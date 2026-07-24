@@ -47,8 +47,9 @@ interface HashEntry {
 
 /**
  * `THREAT_INTEL_PROVIDER=local` (the zero-cost default) — matches against the sample lists
- * under `data/threat-intel/`. Never enriches a private/reserved IP (spec §12), since an
- * internal RFC1918 address can never be a hit against an external reputation list.
+ * under `data/threat-intel/`. Explicitly configured indicators are authoritative (including
+ * safe documentation-range fixtures and deliberately listed internal indicators). Unknown
+ * private/reserved IPs are not sent anywhere or treated as external reputation matches.
  */
 export class LocalThreatIntelProvider implements ThreatIntelLookup {
   private readonly ips: IpEntry[];
@@ -66,8 +67,8 @@ export class LocalThreatIntelProvider implements ThreatIntelLookup {
   }
 
   async ip(value: string): Promise<ThreatMatch[]> {
-    if (isPrivateOrReservedIp(value)) return [];
     const match = this.ips.find((entry) => entry.ip === value);
+    if (!match && isPrivateOrReservedIp(value)) return [];
     return match
       ? [{ indicator: value, category: match.category, confidence: match.confidence, source: 'local-threat-intel' }]
       : [];
@@ -90,8 +91,8 @@ export class LocalThreatIntelProvider implements ThreatIntelLookup {
 
 export function createThreatIntelProvider(provider: 'none' | 'local' | string, dataRoot: string): ThreatIntelLookup {
   if (provider === 'local') return new LocalThreatIntelProvider(dataRoot);
-  // otx/abuseipdb/virustotal/misp are documented-but-not-implemented remote adapters (spec
-  // §12); falling back to `none` keeps the system safe-by-default instead of throwing at
-  // startup for an unimplemented provider.
-  return new NoneThreatIntelProvider();
+  if (provider === 'none') return new NoneThreatIntelProvider();
+  // Never silently pretend an unimplemented remote source returned "no matches": that would
+  // make an investigation look clean when enrichment never happened.
+  throw new Error(`Threat-intelligence provider "${provider}" is not implemented`);
 }

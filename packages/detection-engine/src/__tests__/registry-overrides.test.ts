@@ -8,6 +8,8 @@ function makeCorrelation(): CorrelationProvider {
   return {
     isSuppressed: async () => false,
     recordFire: async () => undefined,
+    tryAcquireSuppression: async () => true,
+    releaseSuppression: async () => undefined,
     getState: async () => undefined,
     setState: async () => undefined,
     cleanupExpired: async () => 0

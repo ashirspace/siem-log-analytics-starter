@@ -16,7 +16,7 @@ COPY packages packages
 RUN npm ci
 
 COPY apps/worker apps/worker
-RUN npm run build:packages && npm run build -w apps/worker
+RUN npm run build:packages && npm run build -w apps/worker && npm prune --omit=dev
 
 FROM node:22-alpine
 WORKDIR /app

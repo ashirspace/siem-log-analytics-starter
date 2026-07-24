@@ -1,0 +1,64 @@
+groups:
+  - name: sentinel-flow-production
+    rules:
+      - alert: SentinelFlowApiUnavailable
+        expr: up{job="siem-api"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: Sentinel Flow API is unavailable
+          description: Prometheus has been unable to scrape the API for two minutes.
+
+      - alert: SentinelFlowWorkerUnavailable
+        expr: up{job="siem-worker"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: Sentinel Flow worker is unavailable
+          description: Log processing and threat detection are not running.
+
+      - alert: SentinelFlowDeadLettersDetected
+        expr: increase(siem_worker_dead_letter_total[5m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: Events are being routed to dead-letter storage
+          description: Inspect the stage label and dead-letter table before data-quality degradation grows.
+
+      - alert: SentinelFlowParserFailureRatioHigh
+        expr: |
+          sum(rate(siem_worker_parser_failures_total[10m]))
+          /
+          clamp_min(sum(rate(siem_worker_events_processed_total[10m])) + sum(rate(siem_worker_parser_failures_total[10m])), 0.001)
+          > 0.01
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: Parser failures exceed one percent
+          description: A source format may have changed or a parser mapping may be incomplete.
+
+      - alert: SentinelFlowApiErrorRatioHigh
+        expr: |
+          sum(rate(siem_api_http_requests_total{status=~"5.."}[5m]))
+          /
+          clamp_min(sum(rate(siem_api_http_requests_total[5m])), 0.001)
+          > 0.02
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: API server error ratio exceeds two percent
+          description: Check API, MySQL, and JetStream health and recent deployments.
+
+      - alert: SentinelFlowDetectionLatencyHigh
+        expr: histogram_quantile(0.95, sum(rate(siem_worker_detection_duration_seconds_bucket[5m])) by (le)) > 1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: Detection p95 latency exceeds one second
+          description: Processing capacity or correlation-query performance is insufficient for the current event rate.

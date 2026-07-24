@@ -7,3 +7,4 @@ export * from './parsers/nginx-access-parser.js';
 export * from './parsers/syslog-parser.js';
 export * from './parsers/generic-kv-parser.js';
 export * from './parsers/fallback-text-parser.js';
+export * from './parsers/abp-audit-parser.js';

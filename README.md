@@ -335,6 +335,8 @@ cp apps/dashboard/.env.example apps/dashboard/.env
 | `CORS_ORIGINS` | Root `.env` | `apps/api/.env` | Browser origin allowed to call the API |
 | `VITE_API_URL` | Root `.env` | `apps/dashboard/.env` | API address used by the dashboard |
 | `NATS_URL` | Set by Compose | `apps/api/.env` and `apps/worker/.env` | API-to-worker transport |
+| `GEOIP_PROVIDER` | Root `.env` | `apps/worker/.env` | Enables approximate public-IP location with `maxmind_local` |
+| `MAXMIND_DB_PATH` | Root `.env` | `apps/worker/.env` | Path to the GeoLite2/GeoIP2 City `.mmdb` file |
 | Parser/rule file paths | Set by Compose | `apps/worker/.env` | Tells the worker where configuration files live |
 
 `VITE_API_URL` is exposed to browsers and must never contain a secret. `INGEST_API_KEY` must remain server-side.
@@ -877,6 +879,42 @@ Use a different timestamp for each event. The fifth stored event should produce 
 5. Open **Alerts** to see detections.
 
 New events are also pushed to the dashboard over Socket.IO while the dashboard is open.
+
+### Enable approximate attacker regions
+
+SentinelFlow derives **Region** from the event's `sourceIp`, which must be the original public client/attacker IP sent by the monitored backend. It does not use the SentinelFlow server's IP. IP geolocation is approximate: it commonly identifies a city, state/region and country near the network's location, not a street address or person.
+
+The default `GEOIP_PROVIDER=none` keeps SentinelFlow fully operational without a GeoIP database. To enable local lookups:
+
+1. Create a free MaxMind GeoLite account and download the current **GeoLite2 City** database in binary `.mmdb` format.
+2. Save the extracted file at `data/GeoLite2-City.mmdb`.
+3. In the root `.env` used by Docker, set:
+
+   ```dotenv
+   GEOIP_PROVIDER=maxmind_local
+   MAXMIND_DB_PATH=/app/enrichment-data/GeoLite2-City.mmdb
+   ```
+
+4. Rebuild and restart the worker:
+
+   ```bash
+   docker compose --profile lite up -d --build worker
+   ```
+
+5. Send a new event containing a real public `sourceIp`. Open **Live Logs** and confirm the Region column shows `City, Region, Country`. The row also shows MaxMind's approximate accuracy radius when available.
+
+For a worker running directly on the host, set `MAXMIND_DB_PATH=../../data/GeoLite2-City.mmdb` in `apps/worker/.env`.
+
+Private, loopback, carrier-NAT and reserved addresses such as `127.0.0.1`, `10.x.x.x` and `192.168.x.x` intentionally display **Local network**. A localhost visitor cannot be geolocated because that address never leaves the local machine. If the monitored backend is behind a reverse proxy or load balancer, configure that backend to trust only its known proxy and send the verified original client IP; do not blindly trust arbitrary `X-Forwarded-For` headers.
+
+If a public IP still shows **Not available**, check:
+
+```bash
+docker compose exec worker test -r /app/enrichment-data/GeoLite2-City.mmdb
+docker compose logs --tail=100 worker
+```
+
+Then verify the file is current, `GEOIP_PROVIDER` is `maxmind_local`, and the event payload actually contains a public `sourceIp`. GeoLite data must be kept updated under its license terms.
 
 ### API
 

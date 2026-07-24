@@ -22,6 +22,27 @@
       "when": 1784886864510,
       "tag": "0002_sparkling_impossible_man",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "5",
+      "when": 1784899050616,
+      "tag": "0003_sour_betty_brant",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "5",
+      "when": 1784899526201,
+      "tag": "0004_cuddly_power_pack",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "5",
+      "when": 1784899849488,
+      "tag": "0005_chilly_madame_masque",
+      "breakpoints": true
     }
   ]
 }

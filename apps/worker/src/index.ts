@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import http from 'node:http';
+import { createHash } from 'node:crypto';
 import { loadConfig } from '@siem/config';
 import { createLogger } from '@siem/logger';
 import { NatsBroker, subjects } from '@siem/broker';
@@ -23,7 +24,7 @@ import {
   sigmaRuleToRule,
   type RuleOverride
 } from '@siem/detection-engine';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { createPipelineHandler } from './pipeline/consumer.js';
 import { createEnrichAndDetectHandler } from './pipeline/enrich-and-detect.js';
 import { resolveTenantUuid } from './pipeline/tenant.js';
@@ -45,12 +46,28 @@ type WorkerMode = 'pipeline' | 'parser' | 'enrichment' | 'detection' | 'report';
 const mode = (process.env.WORKER_MODE as WorkerMode) ?? 'pipeline';
 
 const db = getDb();
-const broker = new NatsBroker({ url: config.NATS_URL, user: config.NATS_USER, password: config.NATS_PASSWORD, logger });
+const broker = new NatsBroker({
+  url: config.NATS_URL,
+  user: config.NATS_USER,
+  password: config.NATS_PASSWORD,
+  logger,
+  reconnectTimeWaitMs: config.NATS_RECONNECT_WAIT_MS,
+  maxReconnectAttempts: config.NATS_MAX_RECONNECT_ATTEMPTS,
+  duplicateWindowMs: config.NATS_DUPLICATE_WINDOW_MS,
+  streamReplicas: config.NATS_STREAM_REPLICAS,
+  streamMaxAgeSeconds: config.NATS_STREAM_MAX_AGE_SECONDS,
+  streamMaxBytes: config.NATS_STREAM_MAX_BYTES,
+  maxBackoffMs: config.NATS_MAX_BACKOFF_MS,
+  maxAckPending: config.NATS_CONSUMER_MAX_ACK_PENDING
+});
 const subjectNames = subjects(config.NATS_STREAM_PREFIX);
 
 let ready = false;
 
-async function connectWithRetry(maxAttempts = 10, delayMs = 2000): Promise<void> {
+async function connectWithRetry(
+  maxAttempts = config.NATS_CONNECT_MAX_ATTEMPTS,
+  delayMs = config.NATS_CONNECT_RETRY_MS
+): Promise<void> {
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
       await broker.connect();
@@ -118,7 +135,19 @@ async function main(): Promise<void> {
     const assets = new AssetEnrichmentProvider(config.ENRICHMENT_DATA_PATH);
     const users = new UserEnrichmentProvider(config.ENRICHMENT_DATA_PATH);
     const threatIntel = createThreatIntelProvider(config.THREAT_INTEL_PROVIDER, config.ENRICHMENT_DATA_PATH);
-    const geoIp = createGeoIpProvider(config.GEOIP_PROVIDER, config.MAXMIND_DB_PATH);
+    const geoIp = createGeoIpProvider(config.GEOIP_PROVIDER, config.MAXMIND_DB_PATH, (error) => {
+      logger.warn(
+        { err: error, provider: config.GEOIP_PROVIDER, dbPath: config.MAXMIND_DB_PATH },
+        'GeoIP database could not be read; public IP regions will be unavailable'
+      );
+    });
+    logger.info(
+      {
+        provider: config.GEOIP_PROVIDER,
+        configured: config.GEOIP_PROVIDER === 'maxmind_local' && Boolean(config.MAXMIND_DB_PATH)
+      },
+      'GeoIP provider selected'
+    );
 
     let ruleOverrides = new Map<string, RuleOverride>();
     async function refreshRuleOverrides(): Promise<void> {
@@ -139,7 +168,7 @@ async function main(): Promise<void> {
       }
     }
     await refreshRuleOverrides();
-    const ruleOverridesRefreshMs = 30_000;
+    const ruleOverridesRefreshMs = config.RULE_OVERRIDES_REFRESH_MS;
     setInterval(() => void refreshRuleOverrides(), ruleOverridesRefreshMs);
     logger.info({ intervalMs: ruleOverridesRefreshMs }, 'Rule overrides (enabled/severity/confidence/suppression) refresh scheduled');
 
@@ -154,14 +183,24 @@ async function main(): Promise<void> {
       assets,
       users,
       threatIntel,
-      geoIp,
       engine,
       ruleIdByKey
     });
 
-    const handler = createPipelineHandler({ broker, archive, streamPrefix: config.NATS_STREAM_PREFIX, logger, onEventStored });
+    const handler = createPipelineHandler({
+      broker,
+      archive,
+      streamPrefix: config.NATS_STREAM_PREFIX,
+      logger,
+      geoIp,
+      onEventStored
+    });
     await broker.subscribeDurable(`${config.NATS_STREAM_PREFIX}_logs`, 'pipeline-worker', subjectNames.logsRaw, handler, {
-      maxDeliver: 5
+      maxDeliver: config.NATS_CONSUMER_MAX_DELIVER,
+      backoffBaseMs: config.NATS_CONSUMER_BACKOFF_MS,
+      maxBackoffMs: config.NATS_MAX_BACKOFF_MS,
+      maxAckPending: config.NATS_CONSUMER_MAX_ACK_PENDING,
+      concurrency: config.WORKER_CONCURRENCY
     });
     logger.info('Pipeline consumer subscribed to siem.logs.raw');
 
@@ -219,31 +258,51 @@ async function runOperationalSweep(
 
     for (const detection of [...silent, ...disconnected]) {
       const ruleDbId = ruleIdByKey.get(detection.ruleId);
-      if (!ruleDbId) continue;
-      const now = new Date();
-      const [alertId] = await db
-        .insert(schema.alerts)
-        .values({
-          tenantId: tenantUuid,
-          ruleId: ruleDbId,
-          ruleVersion: 1,
-          title: detection.title,
-          explanation: detection.explanation,
-          severity: 'medium',
-          confidence: 90,
-          riskScore: 40,
-          status: 'open',
-          firstSeen: now,
-          lastSeen: now,
-          eventCount: 0,
-          dedupeKey: detection.dedupeKey
-        })
-        .$returningId();
-      if (!alertId) continue;
-      const [alertRow] = await db.select().from(schema.alerts).where(eq(schema.alerts.id, alertId.id));
-      if (alertRow) {
-        await broker.publish(subjectNames.alertsCreated, alertRow);
+      if (!ruleDbId) {
+        await correlation.releaseSuppression(tenantUuid, detection.dedupeKey);
+        continue;
+      }
+      try {
+        const now = new Date();
+        const detectionIdentity = createHash('sha256')
+          .update(`${detection.dedupeKey}:${Math.floor(now.getTime() / 3_600_000)}`)
+          .digest('hex');
+        await db
+          .insert(schema.alerts)
+          .values({
+            tenantId: tenantUuid,
+            ruleId: ruleDbId,
+            ruleVersion: 1,
+            detectionIdentity,
+            title: detection.title,
+            explanation: detection.explanation,
+            severity: 'medium',
+            confidence: 90,
+            riskScore: 40,
+            status: 'open',
+            firstSeen: now,
+            lastSeen: now,
+            eventCount: 0,
+            dedupeKey: detection.dedupeKey
+          })
+          .onDuplicateKeyUpdate({ set: { detectionIdentity } });
+        const [alertRow] = await db
+          .select()
+          .from(schema.alerts)
+          .where(
+            and(
+              eq(schema.alerts.tenantId, tenantUuid),
+              eq(schema.alerts.detectionIdentity, detectionIdentity)
+            )
+          );
+        if (!alertRow) throw new Error(`Operational alert could not be reloaded: ${detectionIdentity}`);
+        await broker.publish(subjectNames.alertsCreated, alertRow, { msgId: `alert:${alertRow.id}` });
         logger.info({ ruleId: detection.ruleId, alertId: alertRow.id }, 'Operational alert created');
+      } catch (error) {
+        await correlation.releaseSuppression(tenantUuid, detection.dedupeKey).catch((releaseError) => {
+          logger.error({ err: releaseError, dedupeKey: detection.dedupeKey }, 'Failed to release operational suppression claim');
+        });
+        throw error;
       }
     }
 

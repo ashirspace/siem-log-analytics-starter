@@ -39,10 +39,95 @@ export interface AlertV2 {
 }
 
 export interface AlertDetailV2 extends AlertV2 {
-  events: Array<{ id: string; eventId: string }>;
+  events: InvestigationEvent[];
   comments: Array<{ id: string; authorId: string | null; body: string; createdAt: string }>;
   statusHistory: Array<{ id: string; fromStatus: AlertStatus | null; toStatus: AlertStatus; reason: string | null; createdAt: string }>;
   feedback: Array<{ id: string; feedbackType: string; reason: string | null; createdAt: string }>;
+}
+
+export type InvestigationConnectionType = 'direct' | 'third_party' | 'vpn' | 'proxy' | 'tor' | 'bot' | 'unknown';
+
+export interface InvestigationEventDocument {
+  source: string;
+  sourceType: string;
+  integration: string | null;
+  host: {
+    name: string | null;
+    ip: string[];
+    environment: string | null;
+    criticality: string | null;
+    owner: string | null;
+    businessService: string | null;
+    publicFacing: boolean;
+  };
+  user: {
+    id: string | null;
+    name: string | null;
+    domain: string | null;
+    department: string | null;
+    role: string | null;
+    privileged: boolean;
+    accountStatus: string | null;
+  };
+  network: {
+    sourceIp: string | null;
+    destinationIp: string | null;
+    destinationPort: number | null;
+    protocol: string | null;
+    connectionType: InvestigationConnectionType | null;
+  };
+  http: {
+    method: string | null;
+    url: string | null;
+    path: string | null;
+    statusCode: number | null;
+    userAgent: string | null;
+  };
+  process: { name: string | null; commandLine: string | null };
+  event: {
+    type: string | null;
+    action: string | null;
+    outcome: string | null;
+    code: string | null;
+    severity: SeverityV2;
+    riskScore: number;
+  };
+  geo: {
+    country: string | null;
+    region: string | null;
+    city: string | null;
+    accuracyRadiusKm: number | null;
+  };
+  threat: {
+    reputation: 'unknown' | 'benign' | 'suspicious' | 'malicious';
+    confidence: number;
+    matches: string[];
+  };
+  labels: Record<string, string>;
+  tags: string[];
+  traceId: string | null;
+  requestId: string | null;
+}
+
+export interface InvestigationEvent {
+  linkId?: string;
+  eventId: string;
+  timestamp: string;
+  source: string;
+  sourceType: string;
+  hostName: string | null;
+  sourceIp: string | null;
+  destinationIp: string | null;
+  userName: string | null;
+  eventType: string | null;
+  eventAction: string | null;
+  eventOutcome: string | null;
+  severity: SeverityV2;
+  riskScore: number;
+  httpStatusCode: number | null;
+  httpMethod: string | null;
+  message: string | null;
+  document: InvestigationEventDocument;
 }
 
 export type IncidentStatus = 'new' | 'triaged' | 'investigating' | 'contained' | 'recovering' | 'resolved' | 'closed';
@@ -252,4 +337,24 @@ export interface OverviewData {
   recentCriticalAlerts: AlertV2[];
   sourceHealth: SourceV2[];
   generatedAt: string;
+}
+
+export interface SocSummaryReport {
+  generatedAt: string;
+  windowHours: number;
+  from: string;
+  to: string;
+  totalEvents: number;
+  totalAlerts: number;
+  openAlerts: number;
+  criticalAlerts: number;
+  openIncidents: number;
+  topSourceIps: Array<{ name: string; count: number }>;
+  topUsers: Array<{ name: string; count: number }>;
+  topHosts: Array<{ name: string; count: number }>;
+  topRules: Array<{ name: string; count: number }>;
+  mitreTactics: Array<{ name: string; count: number }>;
+  sourceHealth: Array<{ name: string; silent: boolean }>;
+  recommendations: string[];
+  executiveSummary: string;
 }

@@ -73,8 +73,7 @@ export async function checkSourceSilence(
     if (silentForMs < thresholdMs) continue;
 
     const dedupeKey = `${SOURCE_SILENCE_RULE_ID}:${source.id}`;
-    if (await correlation.isSuppressed(tenantUuid, dedupeKey)) continue;
-    await correlation.recordFire(tenantUuid, dedupeKey, 3600);
+    if (!(await correlation.tryAcquireSuppression(tenantUuid, dedupeKey, 3600))) continue;
 
     detections.push({
       ruleId: SOURCE_SILENCE_RULE_ID,
@@ -102,8 +101,7 @@ export async function checkCollectorDisconnected(
   const detections: OperationalDetection[] = [];
   for (const collector of collectors) {
     const dedupeKey = `${COLLECTOR_DISCONNECTED_RULE_ID}:${collector.id}`;
-    if (await correlation.isSuppressed(tenantUuid, dedupeKey)) continue;
-    await correlation.recordFire(tenantUuid, dedupeKey, 3600);
+    if (!(await correlation.tryAcquireSuppression(tenantUuid, dedupeKey, 3600))) continue;
 
     detections.push({
       ruleId: COLLECTOR_DISCONNECTED_RULE_ID,

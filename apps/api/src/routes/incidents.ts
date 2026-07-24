@@ -4,7 +4,7 @@ import { schema, type Database } from '@siem/database';
 import type { BrokerProvider } from '@siem/broker';
 import { subjects } from '@siem/broker';
 import type { Server as SocketServer } from 'socket.io';
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, inArray } from 'drizzle-orm';
 import { requireAuth, requirePermission } from '../auth/middleware.js';
 import { recordAudit } from '../lib/audit.js';
 
@@ -48,6 +48,20 @@ export function registerIncidentRoutes(app: express.Express, config: IncidentRou
   app.post('/api/v2/incidents', auth, requirePermission('incidents:write'), async (req, res, next) => {
     try {
       const input = createIncidentSchema.parse(req.body);
+      if (input.alertIds.length > 0) {
+        const allowedAlerts = await config.db
+          .select({ id: schema.alerts.id })
+          .from(schema.alerts)
+          .where(
+            and(
+              eq(schema.alerts.tenantId, req.user!.tenantId),
+              inArray(schema.alerts.id, input.alertIds)
+            )
+          );
+        if (allowedAlerts.length !== new Set(input.alertIds).size) {
+          return res.status(400).json({ error: 'One or more alertIds do not belong to this tenant' });
+        }
+      }
       const [incidentId] = await config.db
         .insert(schema.incidents)
         .values({
@@ -76,7 +90,7 @@ export function registerIncidentRoutes(app: express.Express, config: IncidentRou
         metadata: { alertIds: input.alertIds }
       });
 
-      config.io.emit('incident:new', incident);
+      config.io.to(`tenant:${req.user!.tenantId}`).emit('incident:new', incident);
       await config.broker.publish(subjectNames.incidentsCreated, incident);
 
       res.status(201).json(incident);
@@ -102,7 +116,10 @@ export function registerIncidentRoutes(app: express.Express, config: IncidentRou
 
   app.get('/api/v2/incidents/:id', auth, requirePermission('incidents:read'), async (req, res, next) => {
     try {
-      const [incident] = await config.db.select().from(schema.incidents).where(eq(schema.incidents.id, String(req.params.id)));
+      const [incident] = await config.db
+        .select()
+        .from(schema.incidents)
+        .where(and(eq(schema.incidents.id, String(req.params.id)), eq(schema.incidents.tenantId, req.user!.tenantId)));
       if (!incident) return res.status(404).json({ error: 'Incident not found' });
 
       const [links, comments, evidence] = await Promise.all([
@@ -120,15 +137,21 @@ export function registerIncidentRoutes(app: express.Express, config: IncidentRou
   app.patch('/api/v2/incidents/:id', auth, requirePermission('incidents:write'), async (req, res, next) => {
     try {
       const patch = patchIncidentSchema.parse(req.body);
-      const [incident] = await config.db.select().from(schema.incidents).where(eq(schema.incidents.id, String(req.params.id)));
+      const [incident] = await config.db
+        .select()
+        .from(schema.incidents)
+        .where(and(eq(schema.incidents.id, String(req.params.id)), eq(schema.incidents.tenantId, req.user!.tenantId)));
       if (!incident) return res.status(404).json({ error: 'Incident not found' });
 
       const closedAt = patch.status === 'closed' ? new Date() : incident.closedAt;
       await config.db
         .update(schema.incidents)
         .set({ ...patch, closedAt, updatedAt: new Date() })
-        .where(eq(schema.incidents.id, incident.id));
-      const [updated] = await config.db.select().from(schema.incidents).where(eq(schema.incidents.id, incident.id));
+        .where(and(eq(schema.incidents.id, incident.id), eq(schema.incidents.tenantId, req.user!.tenantId)));
+      const [updated] = await config.db
+        .select()
+        .from(schema.incidents)
+        .where(and(eq(schema.incidents.id, incident.id), eq(schema.incidents.tenantId, req.user!.tenantId)));
       if (!updated) return res.status(500).json({ error: 'Failed to reload updated incident' });
 
       await recordAudit(config.db, {
@@ -140,7 +163,7 @@ export function registerIncidentRoutes(app: express.Express, config: IncidentRou
         metadata: patch
       });
 
-      config.io.emit('incident:updated', updated);
+      config.io.to(`tenant:${req.user!.tenantId}`).emit('incident:updated', updated);
       await config.broker.publish(subjectNames.incidentsUpdated, updated);
       res.json(updated);
     } catch (error) {
@@ -151,7 +174,10 @@ export function registerIncidentRoutes(app: express.Express, config: IncidentRou
   app.post('/api/v2/incidents/:id/comments', auth, requirePermission('incidents:write'), async (req, res, next) => {
     try {
       const { body } = commentSchema.parse(req.body);
-      const [incident] = await config.db.select().from(schema.incidents).where(eq(schema.incidents.id, String(req.params.id)));
+      const [incident] = await config.db
+        .select()
+        .from(schema.incidents)
+        .where(and(eq(schema.incidents.id, String(req.params.id)), eq(schema.incidents.tenantId, req.user!.tenantId)));
       if (!incident) return res.status(404).json({ error: 'Incident not found' });
 
       const [commentId] = await config.db
@@ -177,7 +203,10 @@ export function registerIncidentRoutes(app: express.Express, config: IncidentRou
   app.post('/api/v2/incidents/:id/evidence', auth, requirePermission('incidents:write'), async (req, res, next) => {
     try {
       const input = evidenceSchema.parse(req.body);
-      const [incident] = await config.db.select().from(schema.incidents).where(eq(schema.incidents.id, String(req.params.id)));
+      const [incident] = await config.db
+        .select()
+        .from(schema.incidents)
+        .where(and(eq(schema.incidents.id, String(req.params.id)), eq(schema.incidents.tenantId, req.user!.tenantId)));
       if (!incident) return res.status(404).json({ error: 'Incident not found' });
 
       const [evidenceId] = await config.db
@@ -203,8 +232,24 @@ export function registerIncidentRoutes(app: express.Express, config: IncidentRou
   app.post('/api/v2/incidents/:id/alerts', auth, requirePermission('incidents:write'), async (req, res, next) => {
     try {
       const { alertIds } = linkAlertsSchema.parse(req.body);
-      const [incident] = await config.db.select().from(schema.incidents).where(eq(schema.incidents.id, String(req.params.id)));
+      const [incident] = await config.db
+        .select()
+        .from(schema.incidents)
+        .where(and(eq(schema.incidents.id, String(req.params.id)), eq(schema.incidents.tenantId, req.user!.tenantId)));
       if (!incident) return res.status(404).json({ error: 'Incident not found' });
+
+      const allowedAlerts = await config.db
+        .select({ id: schema.alerts.id })
+        .from(schema.alerts)
+        .where(
+          and(
+            eq(schema.alerts.tenantId, req.user!.tenantId),
+            inArray(schema.alerts.id, alertIds)
+          )
+        );
+      if (allowedAlerts.length !== new Set(alertIds).size) {
+        return res.status(400).json({ error: 'One or more alertIds do not belong to this tenant' });
+      }
 
       const links = [];
       for (const alertId of alertIds) {

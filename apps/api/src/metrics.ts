@@ -39,6 +39,36 @@ export const authFailuresTotal = new Counter({
   registers: [registry]
 });
 
+export const ingestEventsTotal = new Counter({
+  name: 'siem_api_ingest_events_total',
+  help: 'Ingested log records by transport and outcome',
+  labelNames: ['transport', 'outcome'] as const,
+  registers: [registry]
+});
+
+export const ingestBytesTotal = new Counter({
+  name: 'siem_api_ingest_bytes_total',
+  help: 'Approximate bytes received by ingestion endpoints',
+  labelNames: ['transport'] as const,
+  registers: [registry]
+});
+
+export const ingestBatchSize = new Histogram({
+  name: 'siem_api_ingest_batch_size',
+  help: 'Number of records in completed ingestion requests',
+  labelNames: ['transport'] as const,
+  buckets: [1, 10, 50, 100, 500, 1000, 5000, 10_000, 50_000, 100_000],
+  registers: [registry]
+});
+
+export const ingestPublishDuration = new Histogram({
+  name: 'siem_api_ingest_publish_duration_seconds',
+  help: 'Time spent durably publishing an ingestion request to JetStream',
+  labelNames: ['transport'] as const,
+  buckets: [0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 15, 30, 60],
+  registers: [registry]
+});
+
 export function metricsMiddleware(req: Request, res: Response, next: NextFunction): void {
   const start = process.hrtime.bigint();
   res.on('finish', () => {

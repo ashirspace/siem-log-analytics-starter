@@ -4,7 +4,7 @@ import { schema, type Database } from '@siem/database';
 import type { BrokerProvider } from '@siem/broker';
 import { subjects } from '@siem/broker';
 import type { Server as SocketServer } from 'socket.io';
-import { and, desc, eq, inArray } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray } from 'drizzle-orm';
 import { requireAuth, requirePermission } from '../auth/middleware.js';
 import { recordAudit } from '../lib/audit.js';
 import { suggestTuning } from '../lib/tuning.js';
@@ -64,10 +64,13 @@ export function registerAlertRoutes(app: express.Express, config: AlertRoutesCon
 
   app.get('/api/v2/alerts/:id', auth, requirePermission('alerts:read'), async (req, res, next) => {
     try {
-      const [alert] = await config.db.select().from(schema.alerts).where(eq(schema.alerts.id, String(req.params.id)));
+      const [alert] = await config.db
+        .select()
+        .from(schema.alerts)
+        .where(and(eq(schema.alerts.id, String(req.params.id)), eq(schema.alerts.tenantId, req.user!.tenantId)));
       if (!alert) return res.status(404).json({ error: 'Alert not found' });
 
-      const [events, comments, statusHistory, feedbackRows] = await Promise.all([
+      const [eventLinks, comments, statusHistory, feedbackRows] = await Promise.all([
         config.db.select().from(schema.alertEvents).where(eq(schema.alertEvents.alertId, alert.id)),
         config.db.select().from(schema.alertComments).where(eq(schema.alertComments.alertId, alert.id)).orderBy(schema.alertComments.createdAt),
         config.db
@@ -77,6 +80,35 @@ export function registerAlertRoutes(app: express.Express, config: AlertRoutesCon
           .orderBy(schema.alertStatusHistory.createdAt),
         config.db.select().from(schema.feedback).where(eq(schema.feedback.alertId, alert.id))
       ]);
+      const eventIds = eventLinks.map((link) => link.eventId);
+      const eventRows = eventIds.length
+        ? await config.db
+            .select()
+            .from(schema.events)
+            .where(and(eq(schema.events.tenantId, req.user!.tenantId), inArray(schema.events.id, eventIds)))
+            .orderBy(asc(schema.events.timestamp))
+        : [];
+      const linkByEventId = new Map(eventLinks.map((link) => [link.eventId, link.id]));
+      const events = eventRows.map((event) => ({
+        linkId: linkByEventId.get(event.id),
+        eventId: event.id,
+        timestamp: event.timestamp,
+        source: event.source,
+        sourceType: event.sourceType,
+        hostName: event.hostName,
+        sourceIp: event.sourceIp,
+        destinationIp: event.destinationIp,
+        userName: event.userName,
+        eventType: event.eventType,
+        eventAction: event.eventAction,
+        eventOutcome: event.eventOutcome,
+        severity: event.severity,
+        riskScore: event.riskScore,
+        httpStatusCode: event.httpStatusCode,
+        httpMethod: event.httpMethod,
+        message: event.message,
+        document: event.document
+      }));
 
       res.json({ ...alert, events, comments, statusHistory, feedback: feedbackRows });
     } catch (error) {
@@ -127,7 +159,7 @@ export function registerAlertRoutes(app: express.Express, config: AlertRoutesCon
       });
 
       for (const updated of updatedRows) {
-        config.io.emit('alert:updated', updated);
+        config.io.to(`tenant:${req.user!.tenantId}`).emit('alert:updated', updated);
         await config.broker.publish(subjectNames.alertsUpdated, updated);
       }
 
@@ -140,14 +172,20 @@ export function registerAlertRoutes(app: express.Express, config: AlertRoutesCon
   app.patch('/api/v2/alerts/:id/status', auth, requirePermission('alerts:write'), async (req, res, next) => {
     try {
       const { status, reason } = statusSchema.parse(req.body);
-      const [alert] = await config.db.select().from(schema.alerts).where(eq(schema.alerts.id, String(req.params.id)));
+      const [alert] = await config.db
+        .select()
+        .from(schema.alerts)
+        .where(and(eq(schema.alerts.id, String(req.params.id)), eq(schema.alerts.tenantId, req.user!.tenantId)));
       if (!alert) return res.status(404).json({ error: 'Alert not found' });
 
       await config.db
         .update(schema.alerts)
         .set({ status, updatedAt: new Date() })
-        .where(eq(schema.alerts.id, alert.id));
-      const [updated] = await config.db.select().from(schema.alerts).where(eq(schema.alerts.id, alert.id));
+        .where(and(eq(schema.alerts.id, alert.id), eq(schema.alerts.tenantId, req.user!.tenantId)));
+      const [updated] = await config.db
+        .select()
+        .from(schema.alerts)
+        .where(and(eq(schema.alerts.id, alert.id), eq(schema.alerts.tenantId, req.user!.tenantId)));
       if (!updated) return res.status(500).json({ error: 'Failed to reload updated alert' });
 
       await config.db.insert(schema.alertStatusHistory).values({
@@ -166,7 +204,7 @@ export function registerAlertRoutes(app: express.Express, config: AlertRoutesCon
         metadata: { from: alert.status, to: status, reason }
       });
 
-      config.io.emit('alert:updated', updated);
+      config.io.to(`tenant:${req.user!.tenantId}`).emit('alert:updated', updated);
       await config.broker.publish(subjectNames.alertsUpdated, updated);
 
       res.json(updated);
@@ -178,14 +216,20 @@ export function registerAlertRoutes(app: express.Express, config: AlertRoutesCon
   app.patch('/api/v2/alerts/:id/assign', auth, requirePermission('alerts:write'), async (req, res, next) => {
     try {
       const { assigneeId } = assignSchema.parse(req.body);
-      const [alert] = await config.db.select().from(schema.alerts).where(eq(schema.alerts.id, String(req.params.id)));
+      const [alert] = await config.db
+        .select()
+        .from(schema.alerts)
+        .where(and(eq(schema.alerts.id, String(req.params.id)), eq(schema.alerts.tenantId, req.user!.tenantId)));
       if (!alert) return res.status(404).json({ error: 'Alert not found' });
 
       await config.db
         .update(schema.alerts)
         .set({ assigneeId, updatedAt: new Date() })
-        .where(eq(schema.alerts.id, alert.id));
-      const [updated] = await config.db.select().from(schema.alerts).where(eq(schema.alerts.id, alert.id));
+        .where(and(eq(schema.alerts.id, alert.id), eq(schema.alerts.tenantId, req.user!.tenantId)));
+      const [updated] = await config.db
+        .select()
+        .from(schema.alerts)
+        .where(and(eq(schema.alerts.id, alert.id), eq(schema.alerts.tenantId, req.user!.tenantId)));
       if (!updated) return res.status(500).json({ error: 'Failed to reload updated alert' });
 
       await recordAudit(config.db, {
@@ -197,7 +241,7 @@ export function registerAlertRoutes(app: express.Express, config: AlertRoutesCon
         metadata: { assigneeId }
       });
 
-      config.io.emit('alert:updated', updated);
+      config.io.to(`tenant:${req.user!.tenantId}`).emit('alert:updated', updated);
       await config.broker.publish(subjectNames.alertsUpdated, updated);
       res.json(updated);
     } catch (error) {
@@ -208,7 +252,10 @@ export function registerAlertRoutes(app: express.Express, config: AlertRoutesCon
   app.post('/api/v2/alerts/:id/comments', auth, requirePermission('alerts:write'), async (req, res, next) => {
     try {
       const { body } = commentSchema.parse(req.body);
-      const [alert] = await config.db.select().from(schema.alerts).where(eq(schema.alerts.id, String(req.params.id)));
+      const [alert] = await config.db
+        .select()
+        .from(schema.alerts)
+        .where(and(eq(schema.alerts.id, String(req.params.id)), eq(schema.alerts.tenantId, req.user!.tenantId)));
       if (!alert) return res.status(404).json({ error: 'Alert not found' });
 
       const [commentId] = await config.db
@@ -234,7 +281,10 @@ export function registerAlertRoutes(app: express.Express, config: AlertRoutesCon
   app.post('/api/v2/alerts/:id/feedback', auth, requirePermission('alerts:write'), async (req, res, next) => {
     try {
       const { feedbackType, reason } = feedbackSchema.parse(req.body);
-      const [alert] = await config.db.select().from(schema.alerts).where(eq(schema.alerts.id, String(req.params.id)));
+      const [alert] = await config.db
+        .select()
+        .from(schema.alerts)
+        .where(and(eq(schema.alerts.id, String(req.params.id)), eq(schema.alerts.tenantId, req.user!.tenantId)));
       if (!alert) return res.status(404).json({ error: 'Alert not found' });
 
       const [feedbackId] = await config.db

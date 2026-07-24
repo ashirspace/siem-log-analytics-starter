@@ -28,13 +28,16 @@ export interface CreateLoggerOptions {
 export function createLogger(options: CreateLoggerOptions): Logger {
   const level = options.level ?? process.env.LOG_LEVEL ?? 'info';
   const isProd = process.env.NODE_ENV === 'production';
+  const prettyRequested = options.pretty === true || process.env.LOG_PRETTY === 'true';
 
   return pino({
     level,
     redact: { paths: REDACT_PATHS, censor: '[REDACTED]' },
     base: { service: options.service },
     timestamp: pino.stdTimeFunctions.isoTime,
-    transport: !isProd && options.pretty !== false ? { target: 'pino-pretty', options: { colorize: true } } : undefined
+    // Pretty formatting is opt-in because production images intentionally prune build/dev
+    // dependencies. JSON remains the safe default for containers and log collectors.
+    transport: !isProd && prettyRequested ? { target: 'pino-pretty', options: { colorize: true } } : undefined
   });
 }
 

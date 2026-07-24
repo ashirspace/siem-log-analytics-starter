@@ -4,10 +4,18 @@ export interface PublishOptions {
 }
 
 export interface DurableConsumeOptions {
+  /** Number of messages this process may handle concurrently. */
+  concurrency?: number;
   /** Bounded retry count before a message is routed to the dead-letter subject. */
   maxDeliver?: number;
   /** Base delay for exponential backoff between redelivery attempts, in milliseconds. */
   backoffBaseMs?: number;
+  /** Upper bound for exponential retry delay. */
+  maxBackoffMs?: number;
+  /** Flow-control cap for outstanding, unacknowledged deliveries. */
+  maxAckPending?: number;
+  /** Delete an idle consumer after this period; useful for per-instance live-tail consumers. */
+  inactiveThresholdMs?: number;
   /**
    * Only applies the first time this durable consumer is created — NATS fixes a consumer's
    * starting position at creation time. 'all' (the default) replays every retained message on

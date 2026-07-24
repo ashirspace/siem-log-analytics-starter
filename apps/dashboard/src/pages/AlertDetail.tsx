@@ -17,6 +17,22 @@ const STATUS_OPTIONS: AlertStatus[] = [
 ];
 const FEEDBACK_OPTIONS = ['true_positive', 'false_positive', 'expected_activity', 'duplicate', 'needs_more_data'];
 
+function unique(values: Array<string | null | undefined>): string[] {
+  return [...new Set(values.filter((value): value is string => Boolean(value)))];
+}
+
+function locationOf(event: AlertDetailV2['events'][number]): string | undefined {
+  const geo = event.document?.geo;
+  const parts = unique([geo?.city, geo?.region, geo?.country]);
+  if (parts.length === 0) return undefined;
+  return `${parts.join(', ')}${geo?.accuracyRadiusKm ? ` (approximately ±${Math.round(geo.accuracyRadiusKm)} km)` : ''}`;
+}
+
+function connectionLabel(value: string | null | undefined): string {
+  if (!value || value === 'unknown') return 'Not established by telemetry';
+  return value.replace(/_/g, ' ');
+}
+
 export function AlertDetailPage() {
   const { id } = useParams<{ id: string }>();
   const queryClient = useQueryClient();
@@ -62,6 +78,29 @@ export function AlertDetailPage() {
   if (isLoading) return <LoadingState label="Loading alert…" />;
   if (error) return <ErrorState error={error} />;
   if (!alert) return null;
+
+  const actors = unique(alert.events.map((event) => event.userName ?? event.document?.user?.name));
+  const sourceIps = unique(alert.events.map((event) => event.sourceIp));
+  const locations = unique(alert.events.map(locationOf));
+  const connectionTypes = unique(alert.events.map((event) => event.document?.network?.connectionType));
+  const targets = unique(
+    alert.events.flatMap((event) => [
+      event.document?.host?.businessService,
+      event.hostName,
+      event.document?.http?.path,
+      event.destinationIp
+    ])
+  );
+  const attackActions = unique(
+    alert.events.flatMap((event) => [
+      event.eventAction,
+      event.document?.http?.method && event.document?.http?.path
+        ? `${event.document.http.method} ${event.document.http.path}`
+        : undefined,
+      event.document?.process?.commandLine
+    ])
+  );
+  const threatMatches = unique(alert.events.flatMap((event) => event.document?.threat?.matches ?? []));
 
   return (
     <>
@@ -134,6 +173,95 @@ export function AlertDetailPage() {
             </>
           )}
         </div>
+      </section>
+
+      <section className="panel chart-panel">
+        <div className="panel-heading">
+          <div>
+            <p className="eyebrow">Evidence-backed investigation</p>
+            <h2>Attack context</h2>
+          </div>
+        </div>
+        <div className="investigation-grid">
+          <div>
+            <h3>Who initiated it</h3>
+            <p>{actors.length ? actors.join(', ') : 'No authenticated user or client identity was recorded.'}</p>
+            <small>Source IP: {sourceIps.length ? sourceIps.join(', ') : 'not recorded'}</small>
+          </div>
+          <div>
+            <h3>Origin and network</h3>
+            <p>{locations.length ? locations.join(' · ') : 'Geographic location was not available.'}</p>
+            <small>
+              Connection: {connectionTypes.length ? connectionTypes.map(connectionLabel).join(', ') : 'not established by telemetry'}
+            </small>
+          </div>
+          <div>
+            <h3>Targeted resources</h3>
+            <p>{targets.length ? targets.join(', ') : 'No target resource was recorded.'}</p>
+            <small>{alert.destinationIp ? `Destination IP: ${alert.destinationIp}` : 'No destination IP recorded'}</small>
+          </div>
+          <div>
+            <h3>How it was performed</h3>
+            <p>{attackActions.length ? attackActions.join(' · ') : alert.explanation}</p>
+            <small>
+              Pattern: {alert.title}
+              {alert.mitreTechniques.length ? ` · MITRE ${alert.mitreTechniques.join(', ')}` : ''}
+            </small>
+          </div>
+          <div>
+            <h3>Threat intelligence</h3>
+            <p>{threatMatches.length ? threatMatches.join(', ') : 'No threat-intelligence match was recorded.'}</p>
+            <small>Absence of a match does not establish that an address is benign.</small>
+          </div>
+          <div>
+            <h3>Potential impact</h3>
+            <p>Severity {alert.severity}, risk score {alert.riskScore}, based on {alert.eventCount} related event{alert.eventCount === 1 ? '' : 's'}.</p>
+            <small>Telemetry does not by itself confirm compromise or data loss; validate the affected resources below.</small>
+          </div>
+        </div>
+      </section>
+
+      <section className="panel chart-panel">
+        <div className="panel-heading">
+          <div>
+            <p className="eyebrow">Chronological evidence</p>
+            <h2>Attacker activity timeline</h2>
+          </div>
+          <span className="count-pill">{alert.events.length}</span>
+        </div>
+        {alert.events.length === 0 ? (
+          <div className="empty">No related event records are available.</div>
+        ) : (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Time</th>
+                  <th>Actor / source</th>
+                  <th>Action</th>
+                  <th>Target</th>
+                  <th>Outcome</th>
+                  <th>Evidence</th>
+                </tr>
+              </thead>
+              <tbody>
+                {alert.events.map((event) => (
+                  <tr key={event.eventId}>
+                    <td className="mono">{new Date(event.timestamp).toLocaleString()}</td>
+                    <td>
+                      <strong>{event.userName ?? event.sourceIp ?? 'Unknown actor'}</strong>
+                      {event.userName && event.sourceIp && <small className="mono">{event.sourceIp}</small>}
+                    </td>
+                    <td>{event.eventAction ?? event.httpMethod ?? event.eventType ?? 'not recorded'}</td>
+                    <td>{event.document?.http?.path ?? event.hostName ?? event.destinationIp ?? event.source}</td>
+                    <td>{event.eventOutcome ?? 'unknown'}</td>
+                    <td className="message-cell">{event.message ?? 'No message recorded'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
 
       <div className="two-column">

@@ -5,6 +5,7 @@ import {
   DeliverPolicy,
   type JetStreamClient,
   type JetStreamManager,
+  type JsMsg,
   type NatsConnection,
   RetentionPolicy,
   StorageType,
@@ -19,6 +20,14 @@ export interface NatsBrokerOptions {
   user?: string;
   password?: string;
   logger: Logger;
+  reconnectTimeWaitMs?: number;
+  maxReconnectAttempts?: number;
+  duplicateWindowMs?: number;
+  streamReplicas?: number;
+  streamMaxAgeSeconds?: number;
+  streamMaxBytes?: number;
+  maxBackoffMs?: number;
+  maxAckPending?: number;
 }
 
 /**
@@ -39,8 +48,8 @@ export class NatsBroker implements BrokerProvider {
       user: this.options.user,
       pass: this.options.password,
       reconnect: true,
-      maxReconnectAttempts: -1,
-      reconnectTimeWait: 2000
+      maxReconnectAttempts: this.options.maxReconnectAttempts ?? -1,
+      reconnectTimeWait: this.options.reconnectTimeWaitMs ?? 2000
     });
     this.jetstream = this.connection.jetstream();
     this.jsm = await this.connection.jetstreamManager();
@@ -58,18 +67,31 @@ export class NatsBroker implements BrokerProvider {
 
   async ensureStream(streamName: string, subjectPatterns: string[]): Promise<void> {
     if (!this.jsm) throw new Error('Broker not connected');
+    const limits = {
+      duplicate_window: (this.options.duplicateWindowMs ?? 120_000) * 1_000_000,
+      max_age: (this.options.streamMaxAgeSeconds ?? 7 * 24 * 60 * 60) * 1_000_000_000,
+      max_bytes: this.options.streamMaxBytes ?? -1,
+      num_replicas: this.options.streamReplicas ?? 1
+    };
+    let current;
     try {
-      await this.jsm.streams.info(streamName);
+      current = await this.jsm.streams.info(streamName);
     } catch {
       await this.jsm.streams.add({
         name: streamName,
         subjects: subjectPatterns,
         retention: RetentionPolicy.Limits,
         storage: StorageType.File,
-        duplicate_window: 2 * 60 * 1_000_000_000 // 2 minutes, in nanoseconds
+        ...limits
       });
       this.options.logger.info({ streamName, subjectPatterns }, 'Created JetStream stream');
+      return;
     }
+    await this.jsm.streams.update(streamName, {
+      ...current.config,
+      ...limits,
+      subjects: [...new Set([...current.config.subjects, ...subjectPatterns])]
+    });
   }
 
   async publish(subject: string, data: unknown, options?: PublishOptions): Promise<void> {
@@ -91,6 +113,8 @@ export class NatsBroker implements BrokerProvider {
     if (!this.jsm || !this.jetstream) throw new Error('Broker not connected');
     const maxDeliver = options?.maxDeliver ?? 5;
     const backoffBaseMs = options?.backoffBaseMs ?? 1000;
+    const maxBackoffMs = options?.maxBackoffMs ?? this.options.maxBackoffMs ?? 30_000;
+    const concurrency = Math.max(1, options?.concurrency ?? 1);
 
     try {
       await this.jsm.consumers.info(streamName, durableName);
@@ -100,6 +124,10 @@ export class NatsBroker implements BrokerProvider {
         ack_policy: AckPolicy.Explicit,
         deliver_policy: options?.deliverPolicy === 'new' ? DeliverPolicy.New : DeliverPolicy.All,
         max_deliver: maxDeliver,
+        max_ack_pending: options?.maxAckPending ?? this.options.maxAckPending ?? 2000,
+        inactive_threshold: options?.inactiveThresholdMs
+          ? options.inactiveThresholdMs * 1_000_000
+          : undefined,
         filter_subject: subject
       });
     }
@@ -107,9 +135,12 @@ export class NatsBroker implements BrokerProvider {
     const consumer = await this.jetstream.consumers.get(streamName, durableName);
     const messages = await consumer.consume();
 
-    (async () => {
-      for await (const message of messages) {
-        const deliveryCount = message.info.deliverySequence;
+    void (async () => {
+      const inFlight = new Set<Promise<void>>();
+      const processMessage = async (message: JsMsg): Promise<void> => {
+        // deliverySequence is the ever-increasing consumer sequence, not this message's
+        // delivery count. Using it here terminated later messages on their first failure.
+        const deliveryCount = message.info.redeliveryCount + 1;
         try {
           const data = JSON.parse(codec.decode(message.data));
           await handler(data, { subject: message.subject, deliveryCount });
@@ -119,11 +150,18 @@ export class NatsBroker implements BrokerProvider {
           if (deliveryCount >= maxDeliver) {
             message.term();
           } else {
-            const delay = Math.min(backoffBaseMs * 2 ** (deliveryCount - 1), 30_000);
+            const delay = Math.min(backoffBaseMs * 2 ** (deliveryCount - 1), maxBackoffMs);
             message.nak(delay);
           }
         }
+      };
+
+      for await (const message of messages) {
+        const task = processMessage(message).finally(() => inFlight.delete(task));
+        inFlight.add(task);
+        if (inFlight.size >= concurrency) await Promise.race(inFlight);
       }
+      await Promise.all(inFlight);
     })();
   }
 
