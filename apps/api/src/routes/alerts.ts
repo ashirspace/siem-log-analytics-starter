@@ -70,7 +70,7 @@ export function registerAlertRoutes(app: express.Express, config: AlertRoutesCon
         .where(and(eq(schema.alerts.id, String(req.params.id)), eq(schema.alerts.tenantId, req.user!.tenantId)));
       if (!alert) return res.status(404).json({ error: 'Alert not found' });
 
-      const [eventLinks, comments, statusHistory, feedbackRows] = await Promise.all([
+      const [eventLinks, comments, statusHistory, feedbackRows, evidence, automation] = await Promise.all([
         config.db.select().from(schema.alertEvents).where(eq(schema.alertEvents.alertId, alert.id)),
         config.db.select().from(schema.alertComments).where(eq(schema.alertComments.alertId, alert.id)).orderBy(schema.alertComments.createdAt),
         config.db
@@ -78,7 +78,13 @@ export function registerAlertRoutes(app: express.Express, config: AlertRoutesCon
           .from(schema.alertStatusHistory)
           .where(eq(schema.alertStatusHistory.alertId, alert.id))
           .orderBy(schema.alertStatusHistory.createdAt),
-        config.db.select().from(schema.feedback).where(eq(schema.feedback.alertId, alert.id))
+        config.db.select().from(schema.feedback).where(eq(schema.feedback.alertId, alert.id)),
+        config.db.select().from(schema.alertEvidence).where(eq(schema.alertEvidence.alertId, alert.id)),
+        config.db
+          .select()
+          .from(schema.automationOutbox)
+          .where(eq(schema.automationOutbox.alertId, alert.id))
+          .orderBy(desc(schema.automationOutbox.createdAt))
       ]);
       const eventIds = eventLinks.map((link) => link.eventId);
       const eventRows = eventIds.length
@@ -110,7 +116,7 @@ export function registerAlertRoutes(app: express.Express, config: AlertRoutesCon
         document: event.document
       }));
 
-      res.json({ ...alert, events, comments, statusHistory, feedback: feedbackRows });
+      res.json({ ...alert, events, evidence, automation, comments, statusHistory, feedback: feedbackRows });
     } catch (error) {
       next(error);
     }

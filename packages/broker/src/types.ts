@@ -3,6 +3,11 @@ export interface PublishOptions {
   msgId?: string;
 }
 
+export interface StreamLimits {
+  maxAgeSeconds: number;
+  maxBytes: number;
+}
+
 export interface DurableConsumeOptions {
   /** Number of messages this process may handle concurrently. */
   concurrency?: number;
@@ -36,7 +41,7 @@ export type MessageHandler = (data: unknown, meta: { subject: string; deliveryCo
 export interface BrokerProvider {
   connect(): Promise<void>;
   close(): Promise<void>;
-  ensureStream(streamName: string, subjectPatterns: string[]): Promise<void>;
+  ensureStream(streamName: string, subjectPatterns: string[], limits?: StreamLimits): Promise<void>;
   publish(subject: string, data: unknown, options?: PublishOptions): Promise<void>;
   subscribeDurable(
     streamName: string,
@@ -46,4 +51,5 @@ export interface BrokerProvider {
     options?: DurableConsumeOptions
   ): Promise<void>;
   isHealthy(): Promise<boolean>;
+  getBacklog(): Promise<number | null>;
 }

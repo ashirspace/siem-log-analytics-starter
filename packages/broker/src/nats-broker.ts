@@ -3,6 +3,8 @@ import {
   AckPolicy,
   connect,
   DeliverPolicy,
+  DiscardPolicy,
+  Events,
   type JetStreamClient,
   type JetStreamManager,
   type JsMsg,
@@ -11,7 +13,7 @@ import {
   StorageType,
   StringCodec
 } from 'nats';
-import type { BrokerProvider, DurableConsumeOptions, MessageHandler, PublishOptions } from './types.js';
+import type { BrokerProvider, DurableConsumeOptions, MessageHandler, PublishOptions, StreamLimits } from './types.js';
 
 const codec = StringCodec();
 
@@ -39,6 +41,8 @@ export class NatsBroker implements BrokerProvider {
   private connection?: NatsConnection;
   private jetstream?: JetStreamClient;
   private jsm?: JetStreamManager;
+  private healthy = false;
+  private reconnectAttempt = 0;
 
   constructor(private readonly options: NatsBrokerOptions) {}
 
@@ -49,14 +53,34 @@ export class NatsBroker implements BrokerProvider {
       pass: this.options.password,
       reconnect: true,
       maxReconnectAttempts: this.options.maxReconnectAttempts ?? -1,
-      reconnectTimeWait: this.options.reconnectTimeWaitMs ?? 2000
+      reconnectDelayHandler: () => {
+        const delay = Math.min(
+          (this.options.reconnectTimeWaitMs ?? 1000) * 2 ** Math.min(this.reconnectAttempt, 5),
+          30_000
+        );
+        this.reconnectAttempt += 1;
+        return delay;
+      }
     });
+    this.healthy = true;
+    this.reconnectAttempt = 0;
     this.jetstream = this.connection.jetstream();
     this.jsm = await this.connection.jetstreamManager();
 
     this.connection.closed().then((err) => {
+      this.healthy = false;
       if (err) this.options.logger.error({ err }, 'NATS connection closed with error');
     });
+    void (async () => {
+      for await (const status of this.connection!.status()) {
+        if (status.type === Events.Disconnect) this.healthy = false;
+        if (status.type === Events.Reconnect) {
+          this.healthy = true;
+          this.reconnectAttempt = 0;
+          this.options.logger.info('NATS connection restored');
+        }
+      }
+    })();
 
     this.options.logger.info({ url: this.options.url }, 'Connected to NATS JetStream');
   }
@@ -65,12 +89,13 @@ export class NatsBroker implements BrokerProvider {
     await this.connection?.drain();
   }
 
-  async ensureStream(streamName: string, subjectPatterns: string[]): Promise<void> {
+  async ensureStream(streamName: string, subjectPatterns: string[], streamLimits?: StreamLimits): Promise<void> {
     if (!this.jsm) throw new Error('Broker not connected');
     const limits = {
       duplicate_window: (this.options.duplicateWindowMs ?? 120_000) * 1_000_000,
-      max_age: (this.options.streamMaxAgeSeconds ?? 7 * 24 * 60 * 60) * 1_000_000_000,
-      max_bytes: this.options.streamMaxBytes ?? -1,
+      max_age: (streamLimits?.maxAgeSeconds ?? this.options.streamMaxAgeSeconds ?? 7 * 24 * 60 * 60) * 1_000_000_000,
+      max_bytes: streamLimits?.maxBytes ?? this.options.streamMaxBytes ?? -1,
+      discard: DiscardPolicy.Old,
       num_replicas: this.options.streamReplicas ?? 1
     };
     let current;
@@ -166,6 +191,24 @@ export class NatsBroker implements BrokerProvider {
   }
 
   async isHealthy(): Promise<boolean> {
-    return Boolean(this.connection && !this.connection.isClosed());
+    return Boolean(this.connection && this.healthy && !this.connection.isClosed());
+  }
+
+  async getBacklog(): Promise<number | null> {
+    if (!this.jsm || !(await this.isHealthy())) return null;
+    const streams = await this.jsm.streams.list().next();
+    let pending = 0;
+    for (const stream of streams) {
+      const consumers = await this.jsm.consumers.list(stream.config.name).next();
+      for (const consumer of consumers) {
+        // Per-instance live-feed consumers expire after a short inactivity window. Exclude
+        // disconnected instances (no waiting pulls and no in-flight acknowledgements) so a
+        // recently replaced API container does not make operational backlog look inflated.
+        if (consumer.num_waiting > 0 || consumer.num_ack_pending > 0) {
+          pending += consumer.num_pending + consumer.num_ack_pending;
+        }
+      }
+    }
+    return pending;
   }
 }

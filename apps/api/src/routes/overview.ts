@@ -1,6 +1,7 @@
 import type express from 'express';
 import { schema, type Database } from '@siem/database';
-import { and, count, desc, eq, gte, inArray, notInArray, sql } from 'drizzle-orm';
+import { loadConfig } from '@siem/config';
+import { and, count, desc, eq, gte, inArray, sql } from 'drizzle-orm';
 import { requireAuth, requirePermission } from '../auth/middleware.js';
 
 export interface OverviewRoutesConfig {
@@ -20,15 +21,16 @@ export function registerOverviewRoutes(app: express.Express, config: OverviewRou
     try {
       const tenantId = req.user!.tenantId;
       const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000);
+      const oneDayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
       const openStatuses = ['open', 'acknowledged', 'investigating', 'contained', 'reopened'] as const;
-      const closedIncidentStatuses = ['resolved', 'closed'] as const;
+      const runtime = loadConfig();
 
       const [
         [totalEventsRow],
         [eventsLastHourRow],
         [openAlertsRow],
         [criticalAlertsRow],
-        [activeIncidentsRow],
+        [eventsLastDayRow],
         severityRows,
         topRuleRows,
         recentCritical,
@@ -55,8 +57,8 @@ export function registerOverviewRoutes(app: express.Express, config: OverviewRou
           ),
         config.db
           .select({ value: count() })
-          .from(schema.incidents)
-          .where(and(eq(schema.incidents.tenantId, tenantId), notInArray(schema.incidents.status, [...closedIncidentStatuses]))),
+          .from(schema.events)
+          .where(and(eq(schema.events.tenantId, tenantId), gte(schema.events.timestamp, oneDayAgo))),
         config.db
           .select({ severity: schema.alerts.severity, value: count() })
           .from(schema.alerts)
@@ -82,15 +84,28 @@ export function registerOverviewRoutes(app: express.Express, config: OverviewRou
       const now = Date.now();
       const sourceHealth = sources.map((source) => ({
         ...source,
-        silent: source.lastEventAt ? now - source.lastEventAt.getTime() > source.silenceThresholdMinutes * 60 * 1000 : true
+        health: !source.enabled
+          ? 'disabled'
+          : !source.lastSeenAt || now - source.lastSeenAt.getTime() >= runtime.SOURCE_DISCONNECTED_AFTER_SECONDS * 1000
+            ? 'disconnected'
+            : now - source.lastSeenAt.getTime() >= runtime.SOURCE_DELAYED_AFTER_SECONDS * 1000
+              ? 'delayed'
+              : 'healthy',
+        silent: !source.lastSeenAt || now - source.lastSeenAt.getTime() >= runtime.SOURCE_DELAYED_AFTER_SECONDS * 1000
       }));
+      const connectedSources = sourceHealth.filter((source) => source.health === 'healthy').length;
+      const disconnectedSources = sourceHealth.filter((source) => source.health === 'disconnected').length;
 
       res.json({
         totalEvents: totalEventsRow?.value ?? 0,
+        eventsLastHour: eventsLastHourRow?.value ?? 0,
+        eventsLast24Hours: eventsLastDayRow?.value ?? 0,
+        logsPerMinute: Math.round(((eventsLastHourRow?.value ?? 0) / 60) * 10) / 10,
         eventsPerSecondLastHour: Math.round(((eventsLastHourRow?.value ?? 0) / 3600) * 1000) / 1000,
         openAlerts: openAlertsRow?.value ?? 0,
         criticalAlerts: criticalAlertsRow?.value ?? 0,
-        activeIncidents: activeIncidentsRow?.value ?? 0,
+        connectedSources,
+        disconnectedSources,
         alertsBySeverity: severityRows,
         topRules: topRuleRows,
         recentCriticalAlerts: recentCritical,

@@ -1,16 +1,17 @@
 import { randomUUID } from 'node:crypto';
-import { boolean, datetime, index, int, json, mysqlTable, text, uniqueIndex, varchar } from 'drizzle-orm/mysql-core';
+import { boolean, datetime, index, int, json, mysqlTable, primaryKey, text, uniqueIndex, varchar } from 'drizzle-orm/mysql-core';
 import { severityEnum } from './enums.js';
 import { tenants } from './tenancy.js';
 
 const idColumn = (name: string) => varchar(name, { length: 36 }).$defaultFn(() => randomUUID());
 const dateColumn = (name: string) => datetime(name, { mode: 'date', fsp: 3 });
 
-export const events = mysqlTable(
-  'events',
+export const eventsHot = mysqlTable(
+  'events_hot',
   {
-    id: idColumn('id').primaryKey(),
-    tenantId: varchar('tenant_id', { length: 36 }).notNull().references(() => tenants.id),
+    id: idColumn('id').notNull(),
+    tenantId: varchar('tenant_id', { length: 36 }).notNull(),
+    sourceId: varchar('source_id', { length: 36 }),
     fingerprint: varchar('fingerprint', { length: 128 }).notNull(),
     schemaVersion: varchar('schema_version', { length: 32 }).notNull().default('1.0.0'),
 
@@ -46,15 +47,17 @@ export const events = mysqlTable(
     redactedFields: json('redacted_fields').$type<string[]>().notNull().$defaultFn(() => []),
     archivePath: text('archive_path'),
     document: json('document').notNull(),
-    tags: json('tags').$type<string[]>().notNull().$defaultFn(() => [])
+    tags: json('tags').$type<string[]>().notNull().$defaultFn(() => []),
+    createdAt: dateColumn('created_at').notNull().$defaultFn(() => new Date())
   },
   (table) => ({
+    primary: primaryKey({ columns: [table.id, table.receivedAt], name: 'events_hot_pk' }),
     tenantTimestampIdx: index('events_tenant_timestamp_idx').on(table.tenantId, table.timestamp),
     tenantDetectionPendingIdx: index('events_tenant_detection_pending_idx').on(
       table.tenantId,
       table.detectionCompletedAt
     ),
-    tenantFingerprintUnique: uniqueIndex('events_tenant_fingerprint_unique').on(table.tenantId, table.fingerprint),
+    tenantFingerprintIdx: index('events_tenant_fingerprint_idx').on(table.tenantId, table.fingerprint),
     sourceIdx: index('events_source_idx').on(table.source),
     severityIdx: index('events_severity_idx').on(table.severity),
     hostIdx: index('events_host_idx').on(table.hostName),
@@ -65,12 +68,32 @@ export const events = mysqlTable(
   })
 );
 
+// Keep the established application symbol while making the production table name explicit.
+export const events = eventsHot;
+
+export const eventDedup = mysqlTable(
+  'event_dedup',
+  {
+    fingerprint: varchar('fingerprint', { length: 128 }).notNull(),
+    sourceId: varchar('source_id', { length: 36 }).notNull(),
+    createdAt: dateColumn('created_at').notNull().$defaultFn(() => new Date()),
+    expiresAt: dateColumn('expires_at').notNull()
+  },
+  (table) => ({
+    fingerprintUnique: uniqueIndex('event_dedup_fingerprint_unique').on(table.fingerprint),
+    expiresIdx: index('event_dedup_expires_idx').on(table.expiresAt)
+  })
+);
+
 export const deadLetterEvents = mysqlTable('dead_letter_events', {
   id: idColumn('id').primaryKey(),
   tenantId: varchar('tenant_id', { length: 36 }).notNull().references(() => tenants.id),
+  sourceId: varchar('source_id', { length: 36 }),
+  sourceName: varchar('source_name', { length: 255 }),
   stage: varchar('stage', { length: 100 }).notNull(),
   reason: text('reason').notNull(),
   payload: json('payload').notNull(),
   deliveryAttempts: int('delivery_attempts').notNull().default(1),
-  createdAt: dateColumn('created_at').notNull().$defaultFn(() => new Date())
+  createdAt: dateColumn('created_at').notNull().$defaultFn(() => new Date()),
+  expiresAt: dateColumn('expires_at')
 });

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { datetime, int, json, mysqlTable, text, uniqueIndex, varchar } from 'drizzle-orm/mysql-core';
+import { bigint, datetime, index, int, json, mysqlTable, text, uniqueIndex, varchar } from 'drizzle-orm/mysql-core';
+import { alerts } from './alerts.js';
 import { tenants, users } from './tenancy.js';
 
 const idColumn = (name: string) => varchar(name, { length: 36 }).$defaultFn(() => randomUUID());
@@ -62,3 +63,51 @@ export const notificationChannels = mysqlTable('notification_channels', {
   enabled: varchar('enabled', { length: 10 }).notNull().default('false'),
   createdAt: dateColumn('created_at').notNull().$defaultFn(() => new Date())
 });
+
+export const automationOutbox = mysqlTable(
+  'automation_outbox',
+  {
+    id: idColumn('id').primaryKey(),
+    alertId: varchar('alert_id', { length: 36 }).references(() => alerts.id),
+    eventType: varchar('event_type', { length: 100 }).notNull(),
+    payload: json('payload').notNull(),
+    status: varchar('status', { length: 32 }).notNull().default('pending'),
+    attemptCount: int('attempt_count').notNull().default(0),
+    nextAttemptAt: dateColumn('next_attempt_at').notNull().$defaultFn(() => new Date()),
+    lastAttemptAt: dateColumn('last_attempt_at'),
+    lastError: text('last_error'),
+    deliveredAt: dateColumn('delivered_at'),
+    createdAt: dateColumn('created_at').notNull().$defaultFn(() => new Date()),
+    updatedAt: dateColumn('updated_at').notNull().$defaultFn(() => new Date())
+  },
+  (table) => ({
+    dispatchIdx: index('automation_outbox_dispatch_idx').on(table.status, table.nextAttemptAt)
+  })
+);
+
+export const retentionHistory = mysqlTable('retention_history', {
+  id: idColumn('id').primaryKey(),
+  status: varchar('status', { length: 32 }).notNull(),
+  dryRun: varchar('dry_run', { length: 5 }).notNull().default('false'),
+  cutoffAt: dateColumn('cutoff_at').notNull(),
+  partitionsDropped: json('partitions_dropped').$type<string[]>().notNull().$defaultFn(() => []),
+  estimatedRowsRemoved: bigint('estimated_rows_removed', { mode: 'number', unsigned: true }).notNull().default(0),
+  error: text('error'),
+  startedAt: dateColumn('started_at').notNull(),
+  completedAt: dateColumn('completed_at').notNull()
+});
+
+export const systemHealthHistory = mysqlTable(
+  'system_health_history',
+  {
+    id: idColumn('id').primaryKey(),
+    service: varchar('service', { length: 100 }).notNull(),
+    status: varchar('status', { length: 32 }).notNull(),
+    latencyMs: int('latency_ms'),
+    message: text('message'),
+    checkedAt: dateColumn('checked_at').notNull().$defaultFn(() => new Date())
+  },
+  (table) => ({
+    serviceCheckedIdx: index('system_health_service_checked_idx').on(table.service, table.checkedAt)
+  })
+);

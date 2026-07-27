@@ -33,8 +33,8 @@ async function touchSource(db: Database, tenantUuid: string, name: string, sourc
   const now = new Date();
   await db
     .insert(schema.sources)
-    .values({ tenantId: tenantUuid, name, sourceType, integration, lastEventAt: now })
-    .onDuplicateKeyUpdate({ set: { sourceType, integration, lastEventAt: now } });
+    .values({ tenantId: tenantUuid, name, sourceType, integration, lastSeenAt: now, lastEventAt: now, status: 'healthy' })
+    .onDuplicateKeyUpdate({ set: { sourceType, integration, lastSeenAt: now, lastEventAt: now, status: 'healthy', updatedAt: now } });
 }
 
 export function createEnrichAndDetectHandler(deps: EnrichAndDetectDeps): OnEventStored {
@@ -139,63 +139,109 @@ export function createEnrichAndDetectHandler(deps: EnrichAndDetectDeps): OnEvent
           }))
           .digest('hex');
 
-        const insertedIds = await deps.db
-          .insert(schema.alerts)
-          .values({
-            tenantId: tenantUuid,
-            ruleId: ruleDbId,
-            ruleVersion: rule.version,
-            detectionIdentity,
-            title: detection.title,
-            explanation: detection.explanation,
-            severity: rule.severity,
-            confidence: rule.confidence,
-            riskScore: alertRiskScore,
-            status: 'open',
-            sourceIp: detection.sourceIp,
-            destinationIp: detection.destinationIp,
-            userName: detection.userName,
-            hostName: detection.hostName,
-            firstSeen: new Date(detection.firstSeen),
-            lastSeen: new Date(detection.lastSeen),
-            eventCount: detection.relatedEventCount,
-            mitreTactics: rule.mitreTactics,
-            mitreTechniques: rule.mitreTechniques,
-            recommendedActions: [rule.recommendedAction],
-            dedupeKey: detection.dedupeKey
-          })
-          .onDuplicateKeyUpdate({ set: { detectionIdentity } })
-          .$returningId();
+        const riskExplanation = [
+          `Risk score: ${alertRiskScore}/100`,
+          `${rule.name}: base severity and confidence`,
+          user?.privileged ?? event.user.privileged ? 'Privileged user targeted: increased risk' : null,
+          asset?.criticality === 'critical' ? 'Critical production asset: increased risk' : null,
+          maxThreatConfidence >= 50 ? `Threat intelligence confidence: ${maxThreatConfidence}%` : null,
+          detection.relatedEventCount > 1 ? `Repeated activity: ${detection.relatedEventCount} related events` : null
+        ].filter(Boolean).join('\n');
 
-        const [alertRow] = await deps.db
-          .select()
-          .from(schema.alerts)
-          .where(
-            and(
-              eq(schema.alerts.tenantId, tenantUuid),
-              eq(schema.alerts.detectionIdentity, detectionIdentity)
-            )
-          );
-        if (!alertRow) throw new Error(`Alert could not be reloaded for detection ${detectionIdentity}`);
+        const transactionResult = await deps.db.transaction(async (tx) => {
+          const insertedIds = await tx
+            .insert(schema.alerts)
+            .values({
+              tenantId: tenantUuid,
+              ruleId: ruleDbId,
+              ruleVersion: rule.version,
+              detectionIdentity,
+              title: detection.title,
+              explanation: `${detection.explanation}\n\n${riskExplanation}`,
+              severity: rule.severity,
+              confidence: rule.confidence,
+              riskScore: alertRiskScore,
+              status: 'open',
+              sourceIp: detection.sourceIp,
+              destinationIp: detection.destinationIp,
+              userName: detection.userName,
+              hostName: detection.hostName,
+              firstSeen: new Date(detection.firstSeen),
+              lastSeen: new Date(detection.lastSeen),
+              eventCount: detection.relatedEventCount,
+              mitreTactics: rule.mitreTactics,
+              mitreTechniques: rule.mitreTechniques,
+              recommendedActions: [rule.recommendedAction],
+              dedupeKey: detection.dedupeKey
+            })
+            .onDuplicateKeyUpdate({
+              set: {
+                lastSeen: new Date(detection.lastSeen),
+                eventCount: detection.relatedEventCount,
+                riskScore: alertRiskScore,
+                updatedAt: new Date()
+              }
+            })
+            .$returningId();
 
-        for (const eventId of detection.eventIds) {
-          await deps.db
-            .insert(schema.alertEvents)
-            .values({ alertId: alertRow.id, eventId })
-            .onDuplicateKeyUpdate({ set: { eventId } });
-        }
-        if (insertedIds.length > 0) {
-          await deps.db
-            .insert(schema.alertStatusHistory)
-            .values({ alertId: alertRow.id, toStatus: 'open', reason: 'Created by detection engine' });
-        }
+          const [alertRow] = await tx
+            .select()
+            .from(schema.alerts)
+            .where(
+              and(
+                eq(schema.alerts.tenantId, tenantUuid),
+                eq(schema.alerts.detectionIdentity, detectionIdentity)
+              )
+            );
+          if (!alertRow) throw new Error(`Alert could not be reloaded for detection ${detectionIdentity}`);
+
+          for (const eventId of detection.eventIds) {
+            await tx
+              .insert(schema.alertEvents)
+              .values({ alertId: alertRow.id, eventId })
+              .onDuplicateKeyUpdate({ set: { eventId } });
+          }
+          await tx
+            .insert(schema.alertEvidence)
+            .values({
+              alertId: alertRow.id,
+              originalEventId: eventRow.id,
+              eventTimestamp: eventRow.timestamp,
+              eventSnapshot: {
+                id: eventRow.id,
+                timestamp: event.timestamp,
+                source: event.source,
+                sourceType: event.sourceType,
+                host: event.host,
+                user: event.user,
+                network: event.network,
+                event: event.event,
+                message: event.message,
+                parser: event.parser,
+                security: event.security
+              }
+            })
+            .onDuplicateKeyUpdate({ set: { originalEventId: eventRow.id } });
+          if (insertedIds.length > 0) {
+            await tx
+              .insert(schema.alertStatusHistory)
+              .values({ alertId: alertRow.id, toStatus: 'open', reason: 'Created by detection engine' });
+          }
+          await tx.insert(schema.automationOutbox).values({
+            alertId: alertRow.id,
+            eventType: insertedIds.length > 0 ? 'alert.created' : 'alert.updated',
+            payload: { alert: alertRow, evidenceEventId: eventRow.id }
+          });
+          return { alertRow, created: insertedIds.length > 0 };
+        });
+        const { alertRow } = transactionResult;
 
         await deps.broker.publish(subjectNames.alertsCreated, alertRow, { msgId: `alert:${alertRow.id}` });
         completedClaims.add(detection.dedupeKey);
         alertsCreatedTotal.inc({ rule_id: rule.id });
         deps.logger.info(
           { ruleId: rule.id, alertId: alertRow.id, dedupeKey: detection.dedupeKey },
-          insertedIds.length > 0 ? 'Alert created' : 'Existing alert recovered and republished'
+          transactionResult.created ? 'Alert created' : 'Alert updated and republished'
         );
       }
     } catch (error) {

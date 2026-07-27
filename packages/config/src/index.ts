@@ -13,6 +13,8 @@ export const envSchema = z.object({
   WORKER_MODE: z.enum(['pipeline', 'parser', 'enrichment', 'detection', 'report']).default('pipeline'),
   WORKER_CONCURRENCY: z.coerce.number().int().positive().max(128).default(8),
   APP_BASE_URL: z.string().default('http://localhost:4000'),
+  PUBLIC_BASE_URL: z.string().default('http://localhost:4000'),
+  FRONTEND_ORIGIN: z.string().optional(),
   CORS_ORIGINS: z.string().default('http://localhost:5173'),
   TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(10).default(0),
 
@@ -33,12 +35,18 @@ export const envSchema = z.object({
   NATS_STREAM_REPLICAS: z.coerce.number().int().min(1).max(5).default(1),
   NATS_STREAM_MAX_AGE_SECONDS: z.coerce.number().int().positive().default(7 * 24 * 60 * 60),
   NATS_STREAM_MAX_BYTES: z.coerce.number().int().default(-1),
+  NATS_RAW_MAX_AGE_HOURS: z.coerce.number().int().positive().default(6),
+  NATS_NORMALIZED_MAX_AGE_HOURS: z.coerce.number().int().positive().default(1),
+  NATS_ALERT_MAX_AGE_DAYS: z.coerce.number().int().positive().default(7),
+  NATS_RAW_MAX_BYTES: z.coerce.number().int().positive().default(50 * 1024 * 1024 * 1024),
+  NATS_EVENT_MAX_BYTES: z.coerce.number().int().positive().default(10 * 1024 * 1024 * 1024),
   NATS_CONSUMER_MAX_ACK_PENDING: z.coerce.number().int().positive().default(2000),
 
   JWT_ACCESS_SECRET: z.string().min(16, 'JWT_ACCESS_SECRET must contain at least 16 characters'),
   JWT_REFRESH_SECRET: z.string().min(16, 'JWT_REFRESH_SECRET must contain at least 16 characters'),
   JWT_ACCESS_TTL: z.string().default('15m'),
   JWT_REFRESH_TTL: z.string().default('7d'),
+  API_KEY_HASH_SECRET: z.string().min(16, 'API_KEY_HASH_SECRET must contain at least 16 characters'),
 
   // Per-IP request rate limiting on /api/auth/login and /api/auth/refresh — separate from the
   // existing per-account lockout in apps/api/src/auth/routes.ts, which only stops one account
@@ -47,7 +55,7 @@ export const envSchema = z.object({
   AUTH_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(5 * 60 * 1000),
   AUTH_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(20),
 
-  ARCHIVE_PROVIDER: z.enum(['filesystem', 'minio']).default('filesystem'),
+  ARCHIVE_PROVIDER: z.enum(['none', 'filesystem', 'minio']).default('none'),
   ARCHIVE_PATH: z.string().default('./archive'),
   ARCHIVE_RETENTION_DAYS: z.coerce.number().int().positive().default(90),
   REPORTS_PATH: z.string().default('./reports'),
@@ -65,7 +73,11 @@ export const envSchema = z.object({
   RULE_OVERRIDES_REFRESH_MS: z.coerce.number().int().positive().default(30_000),
 
   EVENT_STORE_PROVIDER: z.enum(['mysql', 'clickhouse']).default('mysql'),
-  EVENT_RETENTION_DAYS: z.coerce.number().int().positive().default(90),
+  EVENT_RETENTION_DAYS: z.coerce.number().int().positive().default(3),
+  EVENT_RETENTION_HOURS: z.coerce.number().int().positive().default(72),
+  DEAD_LETTER_RETENTION_DAYS: z.coerce.number().int().positive().default(7),
+  OUTBOX_HISTORY_RETENTION_DAYS: z.coerce.number().int().positive().default(30),
+  RETENTION_INTERVAL_SECONDS: z.coerce.number().int().positive().default(3600),
   CLICKHOUSE_URL: z.string().optional(),
 
   CORRELATION_PROVIDER: z.enum(['mysql', 'redis']).default('mysql'),
@@ -87,12 +99,18 @@ export const envSchema = z.object({
   N8N_WEBHOOK_SECRET_HEADER: z.string().min(1).default('x-sentinel-signature'),
   N8N_WEBHOOK_TIMEOUT_MS: z.coerce.number().int().positive().default(5000),
   N8N_WEBHOOK_MAX_ATTEMPTS: z.coerce.number().int().positive().default(3),
+  N8N_MAX_ATTEMPTS: z.coerce.number().int().positive().default(8),
   N8N_WEBHOOK_RETRY_MS: z.coerce.number().int().positive().default(500),
   ALERT_PAYLOAD_SCHEMA_VERSION: z.string().min(1).default('1.0.0'),
   N8N_ALERT_EVENT_TYPE: z.string().min(1).default('sentinel.alert.created'),
   SOCKET_LOG_EVENT: z.string().min(1).default('log:new'),
   SOCKET_ALERT_EVENT: z.string().min(1).default('alert:new'),
   SOCKET_READY_EVENT: z.string().min(1).default('system:ready'),
+
+  ENABLE_LEGACY_API: boolFromEnv.default('false'),
+  ENABLE_TEST_GENERATOR: boolFromEnv.default('false'),
+  ENABLE_REPORTS: boolFromEnv.default('false'),
+  ENABLE_INCIDENTS: boolFromEnv.default('false'),
 
   MAIL_PROVIDER: z.enum(['none', 'mailpit', 'smtp']).default('none'),
   SMTP_HOST: z.string().optional(),
@@ -146,14 +164,14 @@ export const envSchema = z.object({
   INGEST_MAX_EVENT_BYTES: z.coerce.number().int().positive().max(950_000).default(900_000),
   INGEST_STREAM_MAX_BYTES: z.coerce.number().int().positive().default(256 * 1024 * 1024),
   INGEST_STREAM_MAX_EVENTS: z.coerce.number().int().positive().max(1_000_000).default(100_000)
+  ,
+  SOURCE_DELAYED_AFTER_SECONDS: z.coerce.number().int().positive().default(120),
+  SOURCE_DISCONNECTED_AFTER_SECONDS: z.coerce.number().int().positive().default(600)
 }).superRefine((config, context) => {
   const configuredKeys = [
     ...(config.INGEST_API_KEYS?.split(',') ?? []),
     ...(config.INGEST_API_KEY ? [config.INGEST_API_KEY] : [])
   ].map((key) => key.trim()).filter(Boolean);
-  if (config.NODE_ENV === 'production' && configuredKeys.length === 0) {
-    context.addIssue({ code: z.ZodIssueCode.custom, path: ['INGEST_API_KEYS'], message: 'At least one ingest API key is required in production' });
-  }
   if (config.NODE_ENV === 'production' && configuredKeys.some((key) => key.length < 16)) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['INGEST_API_KEYS'], message: 'Production ingest API keys must be at least 16 characters' });
   }
@@ -162,6 +180,9 @@ export const envSchema = z.object({
   }
   if (config.NODE_ENV === 'production' && (config.JWT_REFRESH_SECRET.includes('dev-only') || config.JWT_REFRESH_SECRET.length < 32)) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['JWT_REFRESH_SECRET'], message: 'Production refresh secret must be a unique value of at least 32 characters' });
+  }
+  if (config.NODE_ENV === 'production' && config.API_KEY_HASH_SECRET.length < 32) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['API_KEY_HASH_SECRET'], message: 'Production API-key HMAC secret must contain at least 32 characters' });
   }
   if (config.NODE_ENV === 'production' && /mysql:\/\/siem:siem@/i.test(config.DATABASE_URL)) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['DATABASE_URL'], message: 'Production database credentials must not use the development defaults' });

@@ -29,6 +29,7 @@ import { createPipelineHandler } from './pipeline/consumer.js';
 import { createEnrichAndDetectHandler } from './pipeline/enrich-and-detect.js';
 import { resolveTenantUuid } from './pipeline/tenant.js';
 import { syncRulesToDatabase } from './pipeline/rules-sync.js';
+import { startOutboxDispatcher } from './outbox-dispatcher.js';
 
 const config = loadConfig();
 const logger = createLogger({ service: 'siem-worker' });
@@ -63,21 +64,21 @@ const broker = new NatsBroker({
 const subjectNames = subjects(config.NATS_STREAM_PREFIX);
 
 let ready = false;
+let lastProcessedAt: Date | null = null;
 
-async function connectWithRetry(
-  maxAttempts = config.NATS_CONNECT_MAX_ATTEMPTS,
-  delayMs = config.NATS_CONNECT_RETRY_MS
-): Promise<void> {
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+async function connectWithRetry(): Promise<void> {
+  let attempt = 0;
+  for (;;) {
+    attempt += 1;
     try {
       await broker.connect();
       return;
     } catch (error) {
-      logger.warn({ err: error, attempt, maxAttempts }, 'NATS connection attempt failed, retrying');
+      const delayMs = Math.min(1000 * 2 ** Math.min(attempt - 1, 5), 30_000);
+      logger.warn({ err: error, attempt, delayMs }, 'NATS connection attempt failed, retrying');
       await new Promise((resolve) => setTimeout(resolve, delayMs));
     }
   }
-  throw new Error('Could not connect to NATS after retries');
 }
 
 async function main(): Promise<void> {
@@ -96,12 +97,18 @@ async function main(): Promise<void> {
       minioBucket: config.MINIO_BUCKET
     });
     logger.info({ provider: config.ARCHIVE_PROVIDER }, 'Archive provider selected');
-    await broker.ensureStream(`${config.NATS_STREAM_PREFIX}_logs`, [
-      subjectNames.logsRaw,
+    await broker.ensureStream(`${config.NATS_STREAM_PREFIX}_raw`, [subjectNames.logsRaw], {
+      maxAgeSeconds: config.NATS_RAW_MAX_AGE_HOURS * 3600,
+      maxBytes: config.NATS_RAW_MAX_BYTES
+    });
+    await broker.ensureStream(`${config.NATS_STREAM_PREFIX}_normalized`, [
       subjectNames.logsNormalized,
       subjectNames.logsEnriched,
       subjectNames.logsDeadLetter
-    ]);
+    ], {
+      maxAgeSeconds: config.NATS_NORMALIZED_MAX_AGE_HOURS * 3600,
+      maxBytes: config.NATS_EVENT_MAX_BYTES
+    });
     await broker.ensureStream(`${config.NATS_STREAM_PREFIX}_events`, [
       subjectNames.alertsCreated,
       subjectNames.alertsUpdated,
@@ -111,7 +118,10 @@ async function main(): Promise<void> {
       subjectNames.reportsRequested,
       subjectNames.reportsCompleted,
       subjectNames.sourcesHealth
-    ]);
+    ], {
+      maxAgeSeconds: config.NATS_ALERT_MAX_AGE_DAYS * 86400,
+      maxBytes: config.NATS_EVENT_MAX_BYTES
+    });
 
     const sigmaRules = loadSigmaDirectory(config.SIGMA_RULES_PATH);
     const sigmaAsRules = sigmaRules.map(sigmaRuleToRule);
@@ -174,7 +184,7 @@ async function main(): Promise<void> {
 
     const engine = new DetectionEngine(allRules, () => ruleOverrides);
 
-    const onEventStored = createEnrichAndDetectHandler({
+    const detectStoredEvent = createEnrichAndDetectHandler({
       db,
       broker,
       streamPrefix: config.NATS_STREAM_PREFIX,
@@ -186,6 +196,10 @@ async function main(): Promise<void> {
       engine,
       ruleIdByKey
     });
+    const onEventStored: typeof detectStoredEvent = async (...args) => {
+      await detectStoredEvent(...args);
+      lastProcessedAt = new Date();
+    };
 
     const handler = createPipelineHandler({
       broker,
@@ -193,9 +207,11 @@ async function main(): Promise<void> {
       streamPrefix: config.NATS_STREAM_PREFIX,
       logger,
       geoIp,
-      onEventStored
+      onEventStored,
+      eventRetentionHours: config.EVENT_RETENTION_HOURS,
+      deadLetterRetentionDays: config.DEAD_LETTER_RETENTION_DAYS
     });
-    await broker.subscribeDurable(`${config.NATS_STREAM_PREFIX}_logs`, 'pipeline-worker', subjectNames.logsRaw, handler, {
+    await broker.subscribeDurable(`${config.NATS_STREAM_PREFIX}_raw`, 'pipeline-worker', subjectNames.logsRaw, handler, {
       maxDeliver: config.NATS_CONSUMER_MAX_DELIVER,
       backoffBaseMs: config.NATS_CONSUMER_BACKOFF_MS,
       maxBackoffMs: config.NATS_MAX_BACKOFF_MS,
@@ -203,6 +219,15 @@ async function main(): Promise<void> {
       concurrency: config.WORKER_CONCURRENCY
     });
     logger.info('Pipeline consumer subscribed to siem.logs.raw');
+
+    startOutboxDispatcher({
+      db,
+      logger,
+      enabled: config.N8N_ENABLED,
+      webhookUrl: config.N8N_ALERT_WEBHOOK_URL ?? config.N8N_WEBHOOK_URL,
+      webhookSecret: config.N8N_WEBHOOK_SECRET,
+      maxAttempts: config.N8N_MAX_ATTEMPTS
+    });
 
     const operationalSweepMs = 60_000;
     setInterval(() => {
@@ -214,9 +239,14 @@ async function main(): Promise<void> {
   ready = true;
 
   const healthServer = http.createServer((req, res) => {
-    if (req.url === '/health') {
+    if (req.url === '/health/live') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ status: 'healthy', service: 'worker' }));
+      return;
+    }
+    if (req.url === '/health' || req.url === '/health/ready') {
       res.writeHead(ready ? 200 : 503, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ ready, mode }));
+      res.end(JSON.stringify({ ready, mode, consumerActive: ready, lastProcessedAt }));
       return;
     }
     if (req.url === '/metrics') {

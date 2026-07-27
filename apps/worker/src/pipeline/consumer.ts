@@ -25,6 +25,8 @@ export interface PipelineDeps {
   geoIp?: GeoIpProvider;
   registry?: ParserRegistry;
   onEventStored?: OnEventStored;
+  eventRetentionHours?: number;
+  deadLetterRetentionDays?: number;
 }
 
 function isRawLogMessage(value: unknown): value is RawLogMessage {
@@ -52,10 +54,13 @@ export function createPipelineHandler(deps: PipelineDeps): MessageHandler {
       const tenantUuid = await resolveTenantUuid(db, 'default');
       await db.insert(schema.deadLetterEvents).values({
         tenantId: tenantUuid,
+        sourceId: isRawLogMessage(payload) ? payload.sourceId : null,
+        sourceName: isRawLogMessage(payload) ? payload.source : null,
         stage,
         reason,
         payload: payload as object,
-        deliveryAttempts: deliveryCount
+        deliveryAttempts: deliveryCount,
+        expiresAt: new Date(Date.now() + (deps.deadLetterRetentionDays ?? 7) * 86_400_000)
       });
     } catch (error) {
       deps.logger.error({ err: error }, 'Failed to persist dead-letter record');
@@ -152,9 +157,8 @@ export function createPipelineHandler(deps: PipelineDeps): MessageHandler {
       security: { redacted: redactResult.redacted, redactedFields: redactResult.redactedFields }
     };
 
-    // Everything below this line is infrastructure I/O — a failure here is treated as
-    // transient and rethrown so the broker retries with backoff instead of silently dropping
-    // an event that parsed and normalized successfully.
+    // Everything below this line is infrastructure I/O — a failure here is transient and
+    // rethrown so JetStream retries. ARCHIVE_PROVIDER=none is the production default.
     const archiveResult = await deps.archive.writeEvent(
       redactedEvent.tenantId,
       redactedEvent.sourceType,
@@ -162,17 +166,21 @@ export function createPipelineHandler(deps: PipelineDeps): MessageHandler {
       redactedEvent
     );
 
-    const [existing] = await db
-      .select({ id: schema.events.id })
-      .from(schema.events)
-      .where(and(eq(schema.events.tenantId, tenantUuid), eq(schema.events.fingerprint, redactedEvent.fingerprint)));
-
-    if (!existing) {
-      await db
+    // The dedup claim and event insert share one transaction. If the event insert fails, the
+    // claim rolls back so JetStream redelivery can try again instead of losing the event.
+    try {
+      await db.transaction(async (tx) => {
+        await tx.insert(schema.eventDedup).values({
+          fingerprint: redactedEvent.fingerprint,
+          sourceId: message.sourceId ?? message.source,
+          expiresAt: new Date(Date.now() + ((deps.eventRetentionHours ?? 72) + 6) * 3_600_000)
+        });
+        await tx
         .insert(schema.events)
         .values({
           id: redactedEvent.id,
           tenantId: tenantUuid,
+          sourceId: message.sourceId,
           fingerprint: redactedEvent.fingerprint,
           schemaVersion: redactedEvent.schemaVersion,
           timestamp: new Date(redactedEvent.timestamp),
@@ -206,9 +214,17 @@ export function createPipelineHandler(deps: PipelineDeps): MessageHandler {
           redactedFields: redactedEvent.security.redactedFields,
           archivePath: archiveResult.path,
           document: redactedEvent,
-          tags: redactedEvent.tags
-        })
-        .onDuplicateKeyUpdate({ set: { fingerprint: redactedEvent.fingerprint } });
+          tags: redactedEvent.tags,
+          createdAt: new Date()
+        });
+      });
+    } catch (error) {
+      const code = typeof error === 'object' && error && 'code' in error ? String(error.code) : '';
+      if (code === 'ER_DUP_ENTRY') {
+        deps.logger.debug({ fingerprint: redactedEvent.fingerprint }, 'Duplicate event suppressed');
+        return;
+      }
+      throw error;
     }
 
     await deps.broker.publish(subjectNames.logsNormalized, redactedEvent, { msgId: redactedEvent.fingerprint });

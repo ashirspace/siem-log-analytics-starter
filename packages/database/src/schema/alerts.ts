@@ -59,6 +59,22 @@ export const alertEvents = mysqlTable(
   })
 );
 
+export const alertEvidence = mysqlTable(
+  'alert_evidence',
+  {
+    id: idColumn('id').primaryKey(),
+    alertId: varchar('alert_id', { length: 36 }).notNull().references(() => alerts.id),
+    originalEventId: varchar('original_event_id', { length: 36 }),
+    eventTimestamp: dateColumn('event_timestamp').notNull(),
+    eventSnapshot: json('event_snapshot').notNull(),
+    createdAt: dateColumn('created_at').notNull().$defaultFn(() => new Date())
+  },
+  (table) => ({
+    alertEventUnique: uniqueIndex('alert_evidence_alert_event_unique').on(table.alertId, table.originalEventId),
+    alertIdx: index('alert_evidence_alert_idx').on(table.alertId)
+  })
+);
+
 export const alertStatusHistory = mysqlTable('alert_status_history', {
   id: idColumn('id').primaryKey(),
   alertId: varchar('alert_id', { length: 36 }).notNull().references(() => alerts.id),

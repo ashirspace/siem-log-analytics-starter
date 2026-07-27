@@ -1,6 +1,6 @@
 import 'dotenv/config';
 import http from 'node:http';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { hostname } from 'node:os';
 import { StringDecoder } from 'node:string_decoder';
 import { createGunzip } from 'node:zlib';
@@ -8,7 +8,7 @@ import { loadConfig } from '@siem/config';
 import { createLogger } from '@siem/logger';
 import { NatsBroker, subjects } from '@siem/broker';
 import { getDb, schema } from '@siem/database';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import cors from 'cors';
 import express from 'express';
 import { Server } from 'socket.io';
@@ -41,7 +41,7 @@ import {
 } from './metrics.js';
 import { resolveDefaultTenantUuid } from './lib/tenant.js';
 import { alertRowToLegacyAlert, canonicalDocumentToLegacyLogEvent } from './lib/legacy-mappers.js';
-import { hashWebsiteApiKey, safelyEqualApiKeys } from './lib/website-keys.js';
+import { safelyCompareSourceKey, sourceKeyPrefix } from './lib/source-keys.js';
 
 const config = loadConfig();
 const logger = createLogger({ service: 'siem-api' });
@@ -51,12 +51,6 @@ const allowedOrigins = (process.env.FRONTEND_ORIGIN ?? config.CORS_ORIGINS)
   .split(',')
   .map((origin) => origin.trim())
   .filter(Boolean);
-const ingestApiKey = process.env.INGEST_API_KEY ?? config.INGEST_API_KEY;
-const configuredIngestKeys = [
-  ...(config.INGEST_API_KEYS?.split(',') ?? []),
-  ...(ingestApiKey ? [ingestApiKey] : [])
-].map((key) => key.trim()).filter(Boolean);
-const n8nAlertWebhookUrl = process.env.N8N_ALERT_WEBHOOK_URL;
 const liveFeedInstanceId = (process.env.API_INSTANCE_ID ?? hostname())
   .replace(/[^a-zA-Z0-9_-]/g, '-')
   .slice(0, 64);
@@ -83,7 +77,21 @@ const broker = new NatsBroker({
 const subjectNames = subjects(config.NATS_STREAM_PREFIX);
 
 if (config.TRUST_PROXY_HOPS > 0) app.set('trust proxy', config.TRUST_PROXY_HOPS);
-app.use(cors({ origin: allowedOrigins }));
+app.disable('x-powered-by');
+app.use((req, res, next) => {
+  const requestId = req.header('x-request-id')?.slice(0, 100) || randomUUID();
+  res.locals.requestId = requestId;
+  res.setHeader('x-request-id', requestId);
+  res.setHeader('x-content-type-options', 'nosniff');
+  res.setHeader('x-frame-options', 'DENY');
+  res.setHeader('referrer-policy', 'no-referrer');
+  res.setHeader('content-security-policy', "default-src 'self'; frame-ancestors 'none'; object-src 'none'");
+  if (config.NODE_ENV === 'production') {
+    res.setHeader('strict-transport-security', 'max-age=31536000; includeSubDomains');
+  }
+  next();
+});
+app.use(cors({ origin: allowedOrigins, credentials: true }));
 app.use(express.json({ limit: config.INGEST_BODY_LIMIT, type: ['application/json', 'application/*+json'] }));
 app.use(metricsMiddleware);
 registerMetricsRoute(app);
@@ -100,32 +108,43 @@ registerAuthRoutes(app, {
   rateLimitMax: config.AUTH_RATE_LIMIT_MAX
 });
 registerAlertRoutes(app, { db, io, broker, streamPrefix: config.NATS_STREAM_PREFIX, accessSecret: config.JWT_ACCESS_SECRET });
-registerIncidentRoutes(app, { db, io, broker, streamPrefix: config.NATS_STREAM_PREFIX, accessSecret: config.JWT_ACCESS_SECRET });
+if (config.ENABLE_INCIDENTS) registerIncidentRoutes(app, { db, io, broker, streamPrefix: config.NATS_STREAM_PREFIX, accessSecret: config.JWT_ACCESS_SECRET });
 registerOverviewRoutes(app, { db, accessSecret: config.JWT_ACCESS_SECRET });
 registerRuleRoutes(app, { db, accessSecret: config.JWT_ACCESS_SECRET });
-registerSourceRoutes(app, { db, accessSecret: config.JWT_ACCESS_SECRET });
-registerAuditRoutes(app, { db, accessSecret: config.JWT_ACCESS_SECRET });
-registerReportRoutes(app, { db, accessSecret: config.JWT_ACCESS_SECRET, reportsPath: config.REPORTS_PATH });
-registerFeedbackRoutes(app, { db, accessSecret: config.JWT_ACCESS_SECRET });
-registerUserRoutes(app, { db, accessSecret: config.JWT_ACCESS_SECRET });
-registerWebsiteConnectionRoutes(app, {
+registerSourceRoutes(app, {
   db,
   accessSecret: config.JWT_ACCESS_SECRET,
-  ingestApiKeyHeader: config.INGEST_API_KEY_HEADER
+  apiKeyHashSecret: config.API_KEY_HASH_SECRET,
+  publicBaseUrl: config.PUBLIC_BASE_URL,
+  delayedAfterSeconds: config.SOURCE_DELAYED_AFTER_SECONDS,
+  disconnectedAfterSeconds: config.SOURCE_DISCONNECTED_AFTER_SECONDS
 });
+registerAuditRoutes(app, { db, accessSecret: config.JWT_ACCESS_SECRET });
+if (config.ENABLE_REPORTS) registerReportRoutes(app, { db, accessSecret: config.JWT_ACCESS_SECRET, reportsPath: config.REPORTS_PATH });
+registerUserRoutes(app, { db, accessSecret: config.JWT_ACCESS_SECRET });
+if (config.ENABLE_LEGACY_API) {
+  registerFeedbackRoutes(app, { db, accessSecret: config.JWT_ACCESS_SECRET });
+  registerWebsiteConnectionRoutes(app, {
+    db,
+    accessSecret: config.JWT_ACCESS_SECRET,
+    ingestApiKeyHeader: config.INGEST_API_KEY_HEADER
+  });
+}
 registerEventRoutes(app, { db, accessSecret: config.JWT_ACCESS_SECRET });
-if (config.NODE_ENV !== 'production') registerLegacyRoutes(app, { db, io });
+if (config.ENABLE_LEGACY_API) registerLegacyRoutes(app, { db, io });
 
 app.get('/api/health', (_req, res) => {
   res.json({ status: 'ok', service: 'siem-api', now: new Date().toISOString() });
 });
 
-app.post('/api/logs', verifyIngestKey, ingestOne);
-app.post('/api/ingest/:connectionId', verifyIngestKey, verifyConnectionPath, ingestOne);
-app.post('/api/logs/bulk', verifyIngestKey, ingestBulk);
-app.post('/api/ingest/:connectionId/bulk', verifyIngestKey, verifyConnectionPath, ingestBulk);
-app.post('/api/logs/ndjson', verifyIngestKey, ingestNdjson);
-app.post('/api/ingest/:connectionId/ndjson', verifyIngestKey, verifyConnectionPath, ingestNdjson);
+app.post('/api/v1/logs', requireJsonContentType, verifyIngestKey, ingestOne);
+app.post('/api/v1/logs/bulk', requireJsonContentType, verifyIngestKey, ingestBulk);
+app.post('/api/v1/logs/ndjson', verifyIngestKey, ingestNdjson);
+if (config.ENABLE_LEGACY_API) {
+  app.post('/api/logs', requireJsonContentType, verifyIngestKey, ingestOne);
+  app.post('/api/logs/bulk', requireJsonContentType, verifyIngestKey, ingestBulk);
+  app.post('/api/logs/ndjson', verifyIngestKey, ingestNdjson);
+}
 
 async function ingestOne(req: express.Request, res: express.Response, next: express.NextFunction) {
   try {
@@ -133,9 +152,9 @@ async function ingestOne(req: express.Request, res: express.Response, next: expr
     const startedAt = process.hrtime.bigint();
     const bytes = serializedBytes(req.body);
     await publishToDurablePipeline(req.body, ingestContext);
-    await markWebsiteLogReceived(ingestContext);
+    await markWebsiteLogReceived(ingestContext, 1);
     recordIngestMetrics('single', 1, bytes, startedAt);
-    res.status(202).json({ accepted: true });
+    res.status(202).json({ accepted: true, requestId: res.locals.requestId });
   } catch (error) {
     next(error);
   }
@@ -154,10 +173,17 @@ async function ingestBulk(req: express.Request, res: express.Response, next: exp
     }
     const startedAt = process.hrtime.bigint();
     const bytes = serializedBytes(req.body);
-    await publishConcurrently(payloads, ingestContext);
-    await markWebsiteLogReceived(ingestContext);
-    recordIngestMetrics('json_bulk', payloads.length, bytes, startedAt);
-    res.status(202).json({ accepted: payloads.length });
+    const results = await publishConcurrently(payloads, ingestContext);
+    await markWebsiteLogReceived(ingestContext, results.accepted, results.rejected);
+    recordIngestMetrics('json_bulk', results.accepted, bytes, startedAt, results.rejected);
+    res.status(202).json({
+      received: payloads.length,
+      accepted: results.accepted,
+      duplicates: 0,
+      rejected: results.rejected,
+      requestId: res.locals.requestId,
+      errors: results.errors
+    });
   } catch (error) {
     next(error);
   }
@@ -231,7 +257,7 @@ async function ingestNdjson(req: express.Request, res: express.Response, next: e
     await Promise.all(inFlight);
     if (accepted === 0) throw new IngestHttpError(400, 'NDJSON request did not contain any events');
 
-    await markWebsiteLogReceived(ingestContext);
+    await markWebsiteLogReceived(ingestContext, accepted - malformed, malformed);
     recordIngestMetrics('ndjson', accepted, totalBytes, startedAt, malformed);
     res.status(202).json({ accepted, malformedRoutedToDeadLetter: malformed });
   } catch (error) {
@@ -239,7 +265,7 @@ async function ingestNdjson(req: express.Request, res: express.Response, next: e
   }
 }
 
-if (config.NODE_ENV !== 'production') {
+if (config.ENABLE_TEST_GENERATOR) {
   app.post('/api/test/generate', async (req, res, next) => {
     try {
       const type = String(req.body?.type ?? 'normal');
@@ -251,6 +277,9 @@ if (config.NODE_ENV !== 'production') {
     }
   });
 
+}
+
+if (config.ENABLE_REPORTS) {
   app.get('/api/reports/summary', async (req, res, next) => {
     try {
       const hours = Math.min(Math.max(Number(req.query.hours ?? 24), 1), 24 * 30);
@@ -300,6 +329,8 @@ io.on('connection', (socket) => {
  * success.
  */
 interface IngestContext {
+  sourceId?: string;
+  keyId?: string;
   websiteConnectionId?: string;
   tenantName?: string;
   sourceName?: string;
@@ -317,6 +348,7 @@ async function publishToDurablePipeline(input: unknown, ingestContext: IngestCon
       ? { ...(input as Record<string, unknown>), source: ingestContext.sourceName }
       : input;
   const envelope = {
+    sourceId: ingestContext.sourceId,
     tenantId: ingestContext.tenantName,
     source: ingestContext.sourceName ?? (typeof source === 'string' ? source : config.INGEST_DEFAULT_SOURCE),
     sourceType: ingestContext.sourceType ?? config.INGEST_DEFAULT_SOURCE_TYPE,
@@ -358,39 +390,51 @@ function validateIngestPayload(value: unknown): void {
   if (bytes > config.INGEST_MAX_EVENT_BYTES) {
     throw new IngestHttpError(413, `Event is ${bytes} bytes; maximum is ${config.INGEST_MAX_EVENT_BYTES}`);
   }
+  if (typeof value === 'object' && value && 'timestamp' in value) {
+    const timestamp = (value as Record<string, unknown>).timestamp;
+    if (typeof timestamp !== 'string' || Number.isNaN(Date.parse(timestamp))) {
+      throw new IngestHttpError(400, 'Invalid timestamp; expected an ISO-8601 string');
+    }
+  }
 }
 
-function requestIngestContext(req: express.Request, base: IngestContext): IngestContext {
-  const header = (name: string): string | undefined => {
-    const value = req.header(name)?.trim();
-    return value ? value.slice(0, 255) : undefined;
-  };
+function requestIngestContext(_req: express.Request, base: IngestContext): IngestContext {
   return {
     ...base,
-    tenantName: base.tenantName ?? header(config.INGEST_TENANT_HEADER) ?? config.DEFAULT_TENANT_ID,
-    sourceName: base.sourceName ?? header(config.INGEST_SOURCE_HEADER),
-    sourceType: header(config.INGEST_SOURCE_TYPE_HEADER) ?? config.INGEST_DEFAULT_SOURCE_TYPE,
-    integration: base.websiteConnectionId
-      ? `website-http:${base.websiteConnectionId}`
-      : header(config.INGEST_INTEGRATION_HEADER) ?? config.INGEST_DEFAULT_INTEGRATION,
-    parserOverride: header(config.INGEST_PARSER_HEADER),
-    collector: header('x-log-collector')
+    tenantName: base.tenantName ?? config.DEFAULT_TENANT_ID
   };
 }
 
-async function publishConcurrently(payloads: unknown[], context: IngestContext): Promise<void> {
+async function publishConcurrently(payloads: unknown[], context: IngestContext): Promise<{
+  accepted: number;
+  rejected: number;
+  errors: Array<{ index: number; reason: string }>;
+}> {
   let cursor = 0;
+  let accepted = 0;
+  const errors: Array<{ index: number; reason: string }> = [];
   const workers = Array.from(
     { length: Math.min(config.INGEST_PUBLISH_CONCURRENCY, payloads.length) },
     async () => {
       while (cursor < payloads.length) {
         const index = cursor;
         cursor += 1;
-        await publishToDurablePipeline(payloads[index], context);
+        try {
+          await publishToDurablePipeline(payloads[index], context);
+          accepted += 1;
+        } catch (error) {
+          if (!(error instanceof IngestHttpError)) throw error;
+          errors.push({ index, reason: error.message });
+        }
       }
     }
   );
   await Promise.all(workers);
+  return {
+    accepted,
+    rejected: errors.length,
+    errors: errors.sort((a, b) => a.index - b.index).slice(0, 100)
+  };
 }
 
 function recordIngestMetrics(
@@ -398,16 +442,35 @@ function recordIngestMetrics(
   accepted: number,
   bytes: number,
   startedAt: bigint,
-  malformed = 0
+  rejected = 0
 ): void {
-  ingestEventsTotal.inc({ transport, outcome: 'accepted' }, accepted - malformed);
-  if (malformed > 0) ingestEventsTotal.inc({ transport, outcome: 'dead_letter' }, malformed);
+  ingestEventsTotal.inc({ transport, outcome: 'accepted' }, accepted);
+  if (rejected > 0) ingestEventsTotal.inc({ transport, outcome: 'rejected' }, rejected);
   ingestBytesTotal.inc({ transport }, bytes);
   ingestBatchSize.observe({ transport }, accepted);
   ingestPublishDuration.observe({ transport }, Number(process.hrtime.bigint() - startedAt) / 1e9);
 }
 
-async function markWebsiteLogReceived(ingestContext: IngestContext): Promise<void> {
+async function markWebsiteLogReceived(
+  ingestContext: IngestContext,
+  acceptedCount: number,
+  rejectedCount = 0
+): Promise<void> {
+  if (ingestContext.sourceId) {
+    const now = new Date();
+    await db
+      .update(schema.sources)
+      .set({
+        lastSeenAt: now,
+        lastEventAt: now,
+        status: 'healthy',
+        eventsReceived: sql`${schema.sources.eventsReceived} + ${acceptedCount}`,
+        eventsRejected: sql`${schema.sources.eventsRejected} + ${rejectedCount}`,
+        updatedAt: now
+      })
+      .where(eq(schema.sources.id, ingestContext.sourceId));
+    return;
+  }
   if (!ingestContext.websiteConnectionId) return;
   const now = new Date();
   await db
@@ -416,57 +479,58 @@ async function markWebsiteLogReceived(ingestContext: IngestContext): Promise<voi
     .where(eq(schema.websiteConnections.id, ingestContext.websiteConnectionId));
 }
 
-async function forwardAlertToN8n(alertRow: unknown): Promise<void> {
-  if (!n8nAlertWebhookUrl) return;
-  try {
-    const response = await fetch(n8nAlertWebhookUrl, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ alert: alertRow, source: 'siem-api-live-feed' }),
-      signal: AbortSignal.timeout(5000)
-    });
-    if (!response.ok) logger.warn({ status: response.status }, 'n8n webhook returned a non-2xx status');
-  } catch (error) {
-    logger.warn({ err: error }, 'Unable to forward alert to n8n');
-  }
-}
-
 async function verifyIngestKey(req: express.Request, res: express.Response, next: express.NextFunction) {
   try {
     const headerName = config.INGEST_API_KEY_HEADER;
     const provided = req.header(headerName);
     if (!provided) return res.status(401).json({ error: `Invalid or missing ${headerName}` });
 
-    if (configuredIngestKeys.some((key) => safelyEqualApiKeys(provided, key))) {
-      // Shared keys are deliberately pinned to one configured tenant. Cross-tenant ingestion
-      // must use a website/connection key whose tenant association is stored server-side.
-      res.locals.ingestContext = { tenantName: config.DEFAULT_TENANT_ID } satisfies IngestContext;
-      return next();
-    }
-
-    const [websiteConnection] = await db
+    const prefix = sourceKeyPrefix(provided);
+    if (!prefix) return res.status(401).json({ error: 'Invalid or missing source API key' });
+    const candidates = await db
       .select({
-        id: schema.websiteConnections.id,
+        keyId: schema.sourceApiKeys.id,
+        keyHash: schema.sourceApiKeys.keyHash,
+        expiresAt: schema.sourceApiKeys.expiresAt,
+        rateLimitPerMinute: schema.sourceApiKeys.rateLimitPerMinute,
+        sourceId: schema.sources.id,
         tenantName: schema.tenants.name,
-        sourceName: schema.websiteConnections.sourceName
+        sourceName: schema.sources.name,
+        sourceType: schema.sources.sourceType,
+        parserName: schema.sources.parserName,
+        sourceEnabled: schema.sources.enabled
       })
-      .from(schema.websiteConnections)
-      .innerJoin(schema.tenants, eq(schema.websiteConnections.tenantId, schema.tenants.id))
+      .from(schema.sourceApiKeys)
+      .innerJoin(schema.sources, eq(schema.sourceApiKeys.sourceId, schema.sources.id))
+      .innerJoin(schema.tenants, eq(schema.sources.tenantId, schema.tenants.id))
       .where(
         and(
-          eq(schema.websiteConnections.apiKeyHash, hashWebsiteApiKey(provided)),
-          eq(schema.websiteConnections.active, true)
+          eq(schema.sourceApiKeys.keyPrefix, prefix),
+          eq(schema.sourceApiKeys.enabled, true)
         )
       );
 
-    if (!websiteConnection) {
-      return res.status(401).json({ error: `Invalid or missing ${headerName}` });
+    const key = candidates.find((candidate) =>
+      safelyCompareSourceKey(provided, candidate.keyHash, config.API_KEY_HASH_SECRET)
+    );
+    if (!key) return res.status(401).json({ error: 'Invalid or missing source API key' });
+    if (key.expiresAt && key.expiresAt.getTime() <= Date.now()) {
+      return res.status(401).json({ error: 'Source API key has expired' });
     }
+    if (!key.sourceEnabled) return res.status(403).json({ error: 'Source is disabled' });
+    if (!consumeSourceRateLimit(key.keyId, key.rateLimitPerMinute)) {
+      return res.status(429).json({ error: 'Source rate limit exceeded; retry after one minute' });
+    }
+    await db.update(schema.sourceApiKeys).set({ lastUsedAt: new Date() }).where(eq(schema.sourceApiKeys.id, key.keyId));
 
     res.locals.ingestContext = {
-      websiteConnectionId: websiteConnection.id,
-      tenantName: websiteConnection.tenantName,
-      sourceName: websiteConnection.sourceName
+      sourceId: key.sourceId,
+      keyId: key.keyId,
+      tenantName: key.tenantName,
+      sourceName: key.sourceName,
+      sourceType: key.sourceType,
+      parserOverride: key.parserName === 'auto' ? undefined : key.parserName,
+      integration: 'source-http'
     } satisfies IngestContext;
     next();
   } catch (error) {
@@ -474,10 +538,21 @@ async function verifyIngestKey(req: express.Request, res: express.Response, next
   }
 }
 
-function verifyConnectionPath(req: express.Request, res: express.Response, next: express.NextFunction) {
-  const ingestContext = res.locals.ingestContext as IngestContext;
-  if (!ingestContext.websiteConnectionId || ingestContext.websiteConnectionId !== String(req.params.connectionId)) {
-    return res.status(401).json({ error: 'The ingestion URL and API key do not belong to the same connection' });
+const sourceRateWindows = new Map<string, { startedAt: number; count: number }>();
+function consumeSourceRateLimit(keyId: string, limit: number): boolean {
+  const now = Date.now();
+  const current = sourceRateWindows.get(keyId);
+  if (!current || now - current.startedAt >= 60_000) {
+    sourceRateWindows.set(keyId, { startedAt: now, count: 1 });
+    return true;
+  }
+  current.count += 1;
+  return current.count <= limit;
+}
+
+function requireJsonContentType(req: express.Request, res: express.Response, next: express.NextFunction) {
+  if (!req.is(['application/json', 'application/*+json'])) {
+    return res.status(415).json({ error: 'Content-Type must be application/json' });
   }
   next();
 }
@@ -489,7 +564,7 @@ app.use((error: unknown, _req: express.Request, res: express.Response, _next: ex
     return res.status(413).json({ error: `Request body exceeds ${config.INGEST_BODY_LIMIT}` });
   }
   if (error instanceof z.ZodError) return res.status(400).json({ error: 'Invalid request', issues: error.issues });
-  res.status(500).json({ error: error instanceof Error ? error.message : 'Internal server error' });
+  res.status(500).json({ error: 'Internal server error', requestId: res.locals.requestId });
 });
 
 /**
@@ -503,7 +578,7 @@ app.use((error: unknown, _req: express.Request, res: express.Response, _next: ex
  */
 async function subscribeLiveFeeds(): Promise<void> {
   await broker.subscribeDurable(
-    `${config.NATS_STREAM_PREFIX}_logs`,
+    `${config.NATS_STREAM_PREFIX}_normalized`,
     `api-live-log-feed-${liveFeedInstanceId}`,
     subjectNames.logsNormalized,
     async (data) => {
@@ -523,25 +598,29 @@ async function subscribeLiveFeeds(): Promise<void> {
       const [ruleRow] = await db.select({ ruleKey: schema.rules.ruleKey }).from(schema.rules).where(eq(schema.rules.id, alertRow.ruleId));
       const legacyAlert = alertRowToLegacyAlert(alertRow, ruleRow?.ruleKey ?? 'unknown');
       io.to(`tenant:${alertRow.tenantId}`).emit('alert:new', legacyAlert);
-      void forwardAlertToN8n(alertRow);
     },
     { deliverPolicy: 'new', inactiveThresholdMs: 10 * 60 * 1000 }
   );
 }
 
-async function connectBrokerWithRetry(
-  maxAttempts = config.NATS_CONNECT_MAX_ATTEMPTS,
-  delayMs = config.NATS_CONNECT_RETRY_MS
-): Promise<void> {
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+async function connectBrokerWithRetry(): Promise<void> {
+  let attempt = 0;
+  for (;;) {
+    attempt += 1;
     try {
       await broker.connect();
-      await broker.ensureStream(`${config.NATS_STREAM_PREFIX}_logs`, [
-        subjectNames.logsRaw,
+      await broker.ensureStream(`${config.NATS_STREAM_PREFIX}_raw`, [subjectNames.logsRaw], {
+        maxAgeSeconds: config.NATS_RAW_MAX_AGE_HOURS * 3600,
+        maxBytes: config.NATS_RAW_MAX_BYTES
+      });
+      await broker.ensureStream(`${config.NATS_STREAM_PREFIX}_normalized`, [
         subjectNames.logsNormalized,
         subjectNames.logsEnriched,
         subjectNames.logsDeadLetter
-      ]);
+      ], {
+        maxAgeSeconds: config.NATS_NORMALIZED_MAX_AGE_HOURS * 3600,
+        maxBytes: config.NATS_EVENT_MAX_BYTES
+      });
       await broker.ensureStream(`${config.NATS_STREAM_PREFIX}_events`, [
         subjectNames.alertsCreated,
         subjectNames.alertsUpdated,
@@ -551,23 +630,25 @@ async function connectBrokerWithRetry(
         subjectNames.reportsRequested,
         subjectNames.reportsCompleted,
         subjectNames.sourcesHealth
-      ]);
+      ], {
+        maxAgeSeconds: config.NATS_ALERT_MAX_AGE_DAYS * 86400,
+        maxBytes: config.NATS_EVENT_MAX_BYTES
+      });
       return;
     } catch (error) {
-      logger.warn({ err: error, attempt, maxAttempts }, 'NATS connection attempt failed, retrying');
+      const delayMs = Math.min(1000 * 2 ** Math.min(attempt - 1, 5), 30_000);
+      logger.warn({ err: error, attempt, delayMs }, 'NATS connection attempt failed, retrying');
       await new Promise((resolve) => setTimeout(resolve, delayMs));
     }
   }
-  logger.error('Could not connect to NATS after retries; readiness checks will report not-ready until it recovers');
 }
 
 async function main(): Promise<void> {
-  await connectBrokerWithRetry();
-  await subscribeLiveFeeds();
-
   server.listen(port, () => {
     logger.info({ port, allowedOrigins, trustProxyHops: config.TRUST_PROXY_HOPS }, 'SIEM API listening');
   });
+  await connectBrokerWithRetry();
+  await subscribeLiveFeeds();
 }
 
 main().catch((error) => {

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { boolean, datetime, index, int, json, mysqlTable, uniqueIndex, varchar } from 'drizzle-orm/mysql-core';
+import { bigint, boolean, datetime, index, int, json, mysqlTable, text, uniqueIndex, varchar } from 'drizzle-orm/mysql-core';
 import { tenants, users } from './tenancy.js';
 
 const idColumn = (name: string) => varchar(name, { length: 36 }).$defaultFn(() => randomUUID());
@@ -21,14 +21,43 @@ export const sources = mysqlTable(
     tenantId: varchar('tenant_id', { length: 36 }).notNull().references(() => tenants.id),
     name: varchar('name', { length: 255 }).notNull(),
     sourceType: varchar('source_type', { length: 100 }).notNull(),
+    parserName: varchar('parser_name', { length: 100 }).notNull().default('auto'),
+    enabled: boolean('enabled').notNull().default(true),
+    status: varchar('status', { length: 32 }).notNull().default('disconnected'),
     integration: varchar('integration', { length: 255 }),
+    lastSeenAt: dateColumn('last_seen_at'),
     lastEventAt: dateColumn('last_event_at'),
+    lastError: text('last_error'),
+    eventsReceived: bigint('events_received', { mode: 'number', unsigned: true }).notNull().default(0),
+    eventsRejected: bigint('events_rejected', { mode: 'number', unsigned: true }).notNull().default(0),
     silenceThresholdMinutes: int('silence_threshold_minutes').notNull().default(60),
-    createdAt: dateColumn('created_at').notNull().$defaultFn(() => new Date())
+    createdAt: dateColumn('created_at').notNull().$defaultFn(() => new Date()),
+    updatedAt: dateColumn('updated_at').notNull().$defaultFn(() => new Date())
   },
   (table) => ({
     tenantSourceUnique: uniqueIndex('sources_tenant_name_unique').on(table.tenantId, table.name),
     tenantLastEventIdx: index('sources_tenant_last_event_idx').on(table.tenantId, table.lastEventAt)
+  })
+);
+
+export const sourceApiKeys = mysqlTable(
+  'source_api_keys',
+  {
+    id: idColumn('id').primaryKey(),
+    sourceId: varchar('source_id', { length: 36 }).notNull().references(() => sources.id),
+    keyPrefix: varchar('key_prefix', { length: 24 }).notNull(),
+    keyHash: varchar('key_hash', { length: 64 }).notNull(),
+    enabled: boolean('enabled').notNull().default(true),
+    createdAt: dateColumn('created_at').notNull().$defaultFn(() => new Date()),
+    expiresAt: dateColumn('expires_at'),
+    lastUsedAt: dateColumn('last_used_at'),
+    revokedAt: dateColumn('revoked_at'),
+    rateLimitPerMinute: int('rate_limit_per_minute').notNull().default(6000)
+  },
+  (table) => ({
+    keyHashUnique: uniqueIndex('source_api_keys_key_hash_unique').on(table.keyHash),
+    prefixIdx: index('source_api_keys_prefix_idx').on(table.keyPrefix),
+    sourceIdx: index('source_api_keys_source_idx').on(table.sourceId)
   })
 );
 

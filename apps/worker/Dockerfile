@@ -7,6 +7,7 @@ COPY package.json package-lock.json tsconfig.base.json ./
 COPY apps/api/package.json apps/api/package.json
 COPY apps/worker/package.json apps/worker/package.json
 COPY apps/dashboard/package.json apps/dashboard/package.json
+COPY apps/retention/package.json apps/retention/package.json
 # Full packages/ (not just each package.json) must be present before `npm ci` — with npm
 # workspaces, `npm ci` only installs a workspace's dependencies if that workspace's package.json
 # is actually on disk; a workspace missing at this point (as newly-added packages briefly were)

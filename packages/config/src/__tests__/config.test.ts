@@ -4,7 +4,8 @@ import { loadConfig, resetConfigCacheForTests } from '../index.js';
 const requiredConfig = {
   DATABASE_URL: 'mysql://test:test@localhost:3306/test',
   JWT_ACCESS_SECRET: 'test-access-secret-at-least-16',
-  JWT_REFRESH_SECRET: 'test-refresh-secret-at-least-16'
+  JWT_REFRESH_SECRET: 'test-refresh-secret-at-least-16',
+  API_KEY_HASH_SECRET: 'test-api-key-hmac-secret-at-least-16'
 };
 
 describe('loadConfig', () => {
@@ -13,7 +14,7 @@ describe('loadConfig', () => {
   it('applies the documented zero-cost defaults when unset', () => {
     const config = loadConfig(requiredConfig);
     expect(config.EVENT_STORE_PROVIDER).toBe('mysql');
-    expect(config.ARCHIVE_PROVIDER).toBe('filesystem');
+    expect(config.ARCHIVE_PROVIDER).toBe('none');
     expect(config.CORRELATION_PROVIDER).toBe('mysql');
     expect(config.THREAT_INTEL_PROVIDER).toBe('local');
     expect(config.GEOIP_PROVIDER).toBe('none');
@@ -37,14 +38,17 @@ describe('loadConfig', () => {
   });
 
   it('rejects missing or weak production secrets', () => {
-    expect(() => loadConfig({ ...requiredConfig, NODE_ENV: 'production' })).toThrow(/INGEST_API_KEYS/);
+    expect(() =>
+      loadConfig({ ...requiredConfig, NODE_ENV: 'production', API_KEY_HASH_SECRET: 'sixteen-char-key!' })
+    ).toThrow(/API_KEY_HASH_SECRET/);
     resetConfigCacheForTests();
     expect(() =>
       loadConfig({
         NODE_ENV: 'production',
         INGEST_API_KEY: 'a-production-ingest-key',
         JWT_ACCESS_SECRET: 'a-unique-access-secret-that-is-long-enough',
-        JWT_REFRESH_SECRET: 'a-unique-refresh-secret-that-is-long-enough'
+        JWT_REFRESH_SECRET: 'a-unique-refresh-secret-that-is-long-enough',
+        API_KEY_HASH_SECRET: 'a-unique-api-key-hmac-secret-that-is-long-enough'
       })
     ).toThrow(/DATABASE_URL/);
   });
@@ -62,6 +66,7 @@ describe('loadConfig', () => {
         INGEST_API_KEY: 'a-production-ingest-key',
         JWT_ACCESS_SECRET: 'a-unique-access-secret-that-is-long-enough',
         JWT_REFRESH_SECRET: 'a-unique-refresh-secret-that-is-long-enough',
+        API_KEY_HASH_SECRET: 'a-unique-api-key-hmac-secret-that-is-long-enough',
         THREAT_INTEL_PROVIDER: 'local'
       })
     ).toThrow(/bundled local threat-intelligence fixtures/);
