@@ -2,7 +2,7 @@
  * Detection regression suite: feeds recorded fixture events back through the REAL running
  * pipeline (POST /api/logs, the same durable ingest -> parse -> normalize -> redact -> store ->
  * enrich -> detect path every real log source uses) and diffs the resulting alerts against
- * each fixture's expectation. Unlike the unit tests in packages/detection-engine, this catches
+ * each fixture's expectation. Unlike the unit tests in backend/packages/detection-engine, this catches
  * regressions in the full wiring — parser field mapping, tenant resolution, enrichment lookups,
  * the live rule-override refresh — not just an isolated rule's predicate function.
  *

@@ -3,6 +3,10 @@
 Date: 2026-07-26
 Branch assessed: `Ashir`
 
+> Historical assessment: this document records the pre-pilot state inspected before the
+> implementation. The active architecture is documented in `PRODUCTION_ARCHITECTURE.md`;
+> the out-of-scope modules identified below have since been removed.
+
 ## Executive summary
 
 The repository is a TypeScript monorepo with an Express API, React dashboard, NATS
@@ -19,19 +23,19 @@ authentication, delivery, and operations edges around it.
 
 ## Current architecture (source of truth)
 
-1. `apps/api/src/index.ts` exposes authentication and v2 management routes, accepts
+1. `backend/api/src/index.ts` exposes authentication and v2 management routes, accepts
    JSON/NDJSON ingestion, publishes raw messages to JetStream, bridges worker events to
    Socket.IO, and calls n8n directly.
-2. `packages/broker/src/nats-broker.ts` creates or reconciles JetStream streams and uses
+2. `backend/packages/broker/src/nats-broker.ts` creates or reconciles JetStream streams and uses
    durable, explicit-ack consumers with retry.
-3. `apps/worker/src/pipeline/consumer.ts` parses, normalizes, redacts, archives, stores,
+3. `backend/worker/src/pipeline/consumer.ts` parses, normalizes, redacts, archives, stores,
    enriches, detects, and publishes events and alerts.
-4. `packages/database` uses Drizzle's MySQL dialect and `mysql2`. The active table is
+4. `database` uses Drizzle's MySQL dialect and `mysql2`. The active table is
    named `events`, alerts refer to event IDs through `alert_events`, and source-specific
    ingestion credentials are not modeled.
-5. `apps/api/src/index.ts` authenticates ingestion with global environment keys or a
+5. `backend/api/src/index.ts` authenticates ingestion with global environment keys or a
    special website-connection key path.
-6. `apps/dashboard` is a React/Vite SPA. It has JWT-protected API clients and an
+6. `frontend` is a React/Vite SPA. It has JWT-protected API clients and an
    authenticated Socket.IO client, but production navigation includes incidents,
    reports, feedback, audit, settings, and a website-specific connector.
 7. `docker-compose.yml` is a development/profile stack. It exposes MySQL, NATS,
@@ -113,26 +117,26 @@ architecture and must not be treated as authoritative.
 
 Incidents, reports, feedback/tuning, website-only connection flows, ClickHouse, Redis
 correlation, MinIO, GeoIP, test generators, compatibility APIs, demo workflows, and
-advanced threat-intelligence adapters are outside the production pilot. They may remain
-in source temporarily, but production configuration and navigation must disable them.
+advanced threat-intelligence adapters were identified as outside the production pilot
+and were removed during the focused restructuring.
 
 ## Exact files and areas requiring modification
 
-- Database/schema/migration: `packages/database/src/schema/*.ts`,
-  `packages/database/src/migrate.ts`, `packages/database/src/seed.ts`,
-  `packages/database/migrations/*`, `packages/database/drizzle.config.ts`.
-- Configuration: `packages/config/src/index.ts`, `.env.example`,
+- Database/schema/migration: `database/src/schema/*.ts`,
+  `database/src/migrate.ts`, `database/src/seed.ts`,
+  `database/migrations/*`, `database/drizzle.config.ts`.
+- Configuration: `backend/packages/config/src/index.ts`, `.env.example`,
   `.env.production.example`, application environment examples.
-- Ingestion/security/health: `apps/api/src/index.ts`, `apps/api/src/health.ts`,
-  `apps/api/src/routes/sources.ts`, auth middleware and tests.
-- Pipeline/automation: `apps/worker/src/index.ts`,
-  `apps/worker/src/pipeline/consumer.ts`,
-  `apps/worker/src/pipeline/enrich-and-detect.ts`, plus new outbox dispatcher.
-- Storage: `packages/archive/src/*`, plus a new `apps/retention` workspace.
-- Broker: `packages/broker/src/nats-broker.ts` and broker configuration/types.
-- Dashboard: `apps/dashboard/src/App.tsx`,
-  `apps/dashboard/src/components/Layout.tsx`, `apps/dashboard/src/lib/socket.ts`,
-  `apps/dashboard/src/pages/{Overview,LiveLogs,Alerts,AlertDetail,Rules,Sources}.tsx`,
+- Ingestion/security/health: `backend/api/src/index.ts`, `backend/api/src/health.ts`,
+  `backend/api/src/routes/sources.ts`, auth middleware and tests.
+- Pipeline/automation: `backend/worker/src/index.ts`,
+  `backend/worker/src/pipeline/consumer.ts`,
+  `backend/worker/src/pipeline/enrich-and-detect.ts`, plus new outbox dispatcher.
+- Storage: `backend/packages/archive/src/*`, plus a new `backend/retention` workspace.
+- Broker: `backend/packages/broker/src/nats-broker.ts` and broker configuration/types.
+- Dashboard: `frontend/src/App.tsx`,
+  `frontend/src/components/Layout.tsx`, `frontend/src/lib/socket.ts`,
+  `frontend/src/pages/{Overview,LiveLogs,Alerts,AlertDetail,Rules,Sources}.tsx`,
   and a new System Health page.
 - Deployment/operations: `compose.production.yml`, gateway configuration, Dockerfiles,
   `scripts/siemctl`, `scripts/release-check.sh`, and collector templates.

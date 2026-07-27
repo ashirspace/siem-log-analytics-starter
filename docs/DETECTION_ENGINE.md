@@ -2,15 +2,15 @@
 
 ## Architecture
 
-`packages/detection-engine` exports a `DetectionEngine` that evaluates every registered `Rule`
+`backend/packages/detection-engine` exports a `DetectionEngine` that evaluates every registered `Rule`
 against one normalized `CanonicalEvent` at a time. It is invoked from
-`apps/worker/src/pipeline/enrich-and-detect.ts`, immediately after the event is stored in
+`backend/worker/src/pipeline/enrich-and-detect.ts`, immediately after the event is stored in
 MySQL and enriched (asset/user/threat-intel lookups), so detection always runs against
 durable data — never against an in-memory buffer.
 
 ```text
 MySQL event stored
-  -> enrichment (asset, user, GeoIP, threat intel)
+  -> enrichment (asset and user context)
   -> base risk score computed and written back onto the event
   -> DetectionEngine.evaluate(event, context)
        for each rule:
@@ -26,27 +26,27 @@ MySQL event stored
 - **Pattern** (`ruleType: 'pattern'`): a regex/predicate match against a single event. No
   database access. Example: `WEB-SQLI-001`.
 - **Threshold** (`ruleType: 'threshold'`): queries the indexed `events` table directly for a
-  true sliding-window count (see `packages/detection-engine/src/helpers/threshold.ts`) rather
+  true sliding-window count (see `backend/packages/detection-engine/src/helpers/threshold.ts`) rather
   than maintaining a separate counter — this guarantees the count always matches what is
   actually stored, and survives a worker restart automatically since it isn't cached anywhere.
   Example: `AUTH-BRUTE-FORCE-001`.
 - **Correlation** (`ruleType: 'correlation'`): reads short-lived "precursor" state written by
-  an earlier rule firing (`packages/correlation`, MySQL-backed, survives restarts) to detect
+  an earlier rule firing (`backend/packages/correlation`, MySQL-backed, survives restarts) to detect
   multi-stage sequences. Example: `AUTH-SUCCESS-AFTER-FAILURES-001` fires when a successful
   login follows a recent `AUTH-BRUTE-FORCE-001` detection for the same actor.
 - **Sigma** (`ruleType: 'sigma'`): YAML rules under `rules/sigma/`, loaded and compiled into the
-  same `Rule` interface by `packages/detection-engine/src/sigma/adapter.ts` — see
+  same `Rule` interface by `backend/packages/detection-engine/src/sigma/adapter.ts` — see
   `docs/SIGMA_SUPPORT.md` for exactly what subset of Sigma syntax is supported.
 
 Every rule carries the full metadata required by the spec: stable ID, version, severity,
 confidence, required data sources, MITRE tactics/techniques, grouping fields, time window,
 suppression window, false-positive guidance, and recommended action. This metadata is
-persisted into the `rules` table at worker startup (`apps/worker/src/pipeline/rules-sync.ts`)
+persisted into the `rules` table at worker startup (`backend/worker/src/pipeline/rules-sync.ts`)
 so it is queryable, not just embedded in code.
 
 ## Risk scoring formula
 
-`packages/detection-engine/src/risk-score.ts` computes a transparent 0-100 score:
+`backend/packages/detection-engine/src/risk-score.ts` computes a transparent 0-100 score:
 
 ```text
 base                = severity mapped to 0-65 (informational=0 ... critical=65)
@@ -64,7 +64,7 @@ finalScore = round(clamp(rawSum, 0, 100) * (ruleConfidence / 100))
 Every event gets a base score (using a fixed detection confidence of 70, since no rule has
 fired yet) written to `events.risk_score`. Every alert gets its own score computed using the
 firing rule's actual confidence and the detection's related-event count. See
-`packages/detection-engine/src/__tests__/risk-score.test.ts` for the boundary tests (near-zero,
+`backend/packages/detection-engine/src/__tests__/risk-score.test.ts` for the boundary tests (near-zero,
 near-100, confidence scaling, never exceeding [0,100]).
 
 ## Rule catalog
@@ -79,22 +79,15 @@ map to more than one concrete rule, e.g. the five separate web-attack patterns):
 | Correlation | AUTH-SUCCESS-AFTER-FAILURES-001, IAM-PRIV-CHANGE-THEN-ACTION-001, PROC-POWERSHELL-THEN-OUTBOUND-001, WEB-ATTACK-THEN-EXECUTION-001, AUTH-IMPOSSIBLE-TRAVEL-001 |
 | Operational (scheduled, not per-event) | SOURCE-SILENCE-001, COLLECTOR-DISCONNECTED-001 |
 
-`AUTH-IMPOSSIBLE-TRAVEL-001` requires `GEOIP_PROVIDER=maxmind_local` with a real database
-configured; with the zero-cost `GEOIP_PROVIDER=none` default it never fires, by design — this
-is correct behavior per the spec's "must still work with GeoIP disabled" requirement, not a bug.
+`AUTH-IMPOSSIBLE-TRAVEL-001` evaluates only country information supplied by the source event.
+It does not call a GeoIP service or invent a country for an IP it cannot locate.
 
 ## Test coverage honesty
 
 Pattern and enrichment-context rules (18 rules) have full unit test coverage (positive,
 negative, and several boundary cases) with no database dependency —
-`packages/detection-engine/src/__tests__/pattern-rules.test.ts` and `enrichment-rules.test.ts`.
+`backend/packages/detection-engine/src/__tests__/pattern-rules.test.ts` and `enrichment-rules.test.ts`.
 
-Threshold and correlation rules (13 rules) query MySQL directly and are **not** covered by
-`npm test` — they require a live database, same as the worker pipeline consumer in Phase 2.
-They were code-reviewed and their SQL query logic was fixed once already during construction
-(see `docs/IMPLEMENTATION_STATUS.md`'s Phase 3 entry for the http-status-code / severity-filter
-bug this caught). Live end-to-end verification against a running `lite` stack — posting events
-that should trigger a threshold rule and a correlation rule, then confirming an alert row
-appears — is recorded as **pending** in `docs/IMPLEMENTATION_STATUS.md` and will be completed
-the next time the stack is brought up, before Phase 3 is called verified in the same sense
-Phase 1-2 were.
+Threshold and correlation rules query MySQL directly. Unit tests cover their shared helpers;
+`scripts/replay-regression.ts` provides the live MySQL/NATS end-to-end regression path for
+posting detection fixtures and confirming the resulting alerts.

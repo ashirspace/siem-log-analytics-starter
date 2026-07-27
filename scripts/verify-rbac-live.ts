@@ -1,6 +1,6 @@
 /**
  * Live proof that requirePermission actually enforces least-privilege against a running server
- * — not just that packages/auth's role→permission table is correct in isolation (that part was
+ * — not just that backend/packages/auth's role→permission table is correct in isolation (that part was
  * already unit-tested). Creates a real read_only user, logs in for a real JWT, and confirms a
  * write endpoint the role must not have access to returns 403 — then deletes the test user.
  *

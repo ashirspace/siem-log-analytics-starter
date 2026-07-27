@@ -1,6 +1,7 @@
 # n8n Workflow 1 — Real-time Alert Triage
 
-This workflow receives **alerts**, not every raw log. Raw log ingestion should stay in Fluent Bit/Kafka/OpenSearch or the demo backend.
+This workflow receives **alerts**, not every raw log. Raw log ingestion stays in Fluent Bit,
+the HTTP API, bounded NATS JetStream, and MySQL.
 
 ## Connection
 

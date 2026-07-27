@@ -18,19 +18,20 @@ check "Clean dependency install" npm ci
 check "TypeScript typecheck" npm run typecheck
 check "Production build" npm run build
 check "Unit tests" npm test
-check "Legacy API disabled by default" grep -q '^ENABLE_LEGACY_API=false' .env.production.example
-check "Test generator disabled by default" grep -q '^ENABLE_TEST_GENERATOR=false' .env.production.example
-check "Null archive is production default" grep -q '^ARCHIVE_PROVIDER=none' .env.production.example
+check "Legacy/demo API modules removed" bash -c \
+  'test ! -e backend/api/src/routes/legacy.ts && test ! -e backend/api/src/generator.ts'
+check "Unsupported storage adapters removed" bash -c \
+  'test ! -e backend/packages/clickhouse/package.json && test ! -e backend/packages/archive/package.json'
 check "Only gateway publishes ports" awk '
   /^  [a-zA-Z0-9_-]+:$/ { service=$1 }
   /^    ports:$/ && service != "gateway:" { exit 1 }
   END { if (service == "") exit 1 }
 ' compose.production.yml
-check "Socket.IO authentication middleware present" grep -q 'io.use' apps/api/src/index.ts
+check "Socket.IO authentication middleware present" grep -q 'io.use' backend/api/src/index.ts
 check "Source API-key lifecycle routes present" bash -c \
-  "grep -q \"keys/rotate\" apps/api/src/routes/sources.ts && grep -q \"keys/:keyId\" apps/api/src/routes/sources.ts"
-check "Evidence table present" grep -q 'CREATE TABLE `alert_evidence`' packages/database/migrations/0006_abp_production_pilot.sql
-check "Outbox table present" grep -q 'CREATE TABLE `automation_outbox`' packages/database/migrations/0006_abp_production_pilot.sql
+  "grep -q \"keys/rotate\" backend/api/src/routes/sources.ts && grep -q \"keys/:keyId\" backend/api/src/routes/sources.ts"
+check "Evidence table present" grep -q 'CREATE TABLE `alert_evidence`' database/migrations/0006_abp_production_pilot.sql
+check "Outbox table present" grep -q 'CREATE TABLE `automation_outbox`' database/migrations/0006_abp_production_pilot.sql
 check "72-hour retention configured" grep -q '^EVENT_RETENTION_HOURS=72' .env.production.example
 check "Manager reconnect command present" grep -q '^cmd_reconnect()' scripts/siemctl
 

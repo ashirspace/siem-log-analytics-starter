@@ -1,7 +1,0 @@
-{
-  "_comment": "Synthetic sample hashes for local demo/testing only -- not real malware signatures.",
-  "hashes": [
-    { "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "confidence": 95, "family": "sample-trojan" },
-    { "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "confidence": 90, "family": "sample-ransomware" }
-  ]
-}

@@ -5,9 +5,7 @@
 - [ ] Database, JWT, API-key HMAC, NATS, n8n encryption, and webhook secrets are unique.
 - [ ] Only ports 80/443 are reachable from client networks.
 - [ ] MySQL, NATS monitoring, API, worker, retention, and n8n are not published.
-- [ ] `ENABLE_LEGACY_API`, `ENABLE_TEST_GENERATOR`, `ENABLE_REPORTS`, and
-      `ENABLE_INCIDENTS` are false.
-- [ ] `ARCHIVE_PROVIDER=none`.
+- [ ] Legacy/demo routes and optional storage adapters are absent from the release source.
 - [ ] CORS permits exactly the company dashboard origin.
 - [ ] Source keys are stored in protected collector service files and rotated on exposure.
 - [ ] n8n validates signature, timestamp, and event ID replay.

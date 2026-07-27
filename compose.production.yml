@@ -35,16 +35,8 @@ x-app-env: &app-env
   N8N_ALERT_WEBHOOK_URL: ${N8N_ALERT_WEBHOOK_URL:-http://n8n:5678/webhook/siem-alert}
   N8N_WEBHOOK_SECRET: ${N8N_WEBHOOK_SECRET:?Set N8N_WEBHOOK_SECRET}
   N8N_MAX_ATTEMPTS: ${N8N_MAX_ATTEMPTS:-8}
-  ENABLE_LEGACY_API: "false"
-  ENABLE_TEST_GENERATOR: "false"
-  ENABLE_REPORTS: "false"
-  ENABLE_INCIDENTS: "false"
-  ARCHIVE_PROVIDER: none
   SOURCE_DELAYED_AFTER_SECONDS: ${SOURCE_DELAYED_AFTER_SECONDS:-120}
   SOURCE_DISCONNECTED_AFTER_SECONDS: ${SOURCE_DISCONNECTED_AFTER_SECONDS:-600}
-  THREAT_INTEL_PROVIDER: none
-  GEOIP_PROVIDER: none
-  CORRELATION_PROVIDER: mysql
 
 services:
   mysql:
@@ -87,9 +79,9 @@ services:
   migrate:
     build:
       context: .
-      dockerfile: apps/api/Dockerfile
+      dockerfile: backend/api/Dockerfile
     image: abp-siem-api:${SIEM_IMAGE_TAG:-pilot}
-    command: ["node", "packages/database/dist/migrate.js"]
+    command: ["node", "database/dist/migrate.js"]
     environment: *app-env
     networks: [backend]
     depends_on:
@@ -100,7 +92,7 @@ services:
 
   seed:
     image: abp-siem-api:${SIEM_IMAGE_TAG:-pilot}
-    command: ["node", "packages/database/dist/seed.js"]
+    command: ["node", "database/dist/seed.js"]
     environment: *app-env
     networks: [backend]
     depends_on:
@@ -112,7 +104,7 @@ services:
   api:
     build:
       context: .
-      dockerfile: apps/api/Dockerfile
+      dockerfile: backend/api/Dockerfile
     image: abp-siem-api:${SIEM_IMAGE_TAG:-pilot}
     environment:
       <<: *app-env
@@ -141,11 +133,10 @@ services:
   worker:
     build:
       context: .
-      dockerfile: apps/worker/Dockerfile
+      dockerfile: backend/worker/Dockerfile
     image: abp-siem-worker:${SIEM_IMAGE_TAG:-pilot}
     environment:
       <<: *app-env
-      WORKER_MODE: pipeline
       WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-8}
       ENRICHMENT_DATA_PATH: /app/data
       SIGMA_RULES_PATH: /app/rules/sigma
@@ -174,7 +165,7 @@ services:
   retention:
     build:
       context: .
-      dockerfile: apps/retention/Dockerfile
+      dockerfile: backend/retention/Dockerfile
     image: abp-siem-retention:${SIEM_IMAGE_TAG:-pilot}
     environment: *app-env
     expose: ["9200"]
@@ -220,7 +211,7 @@ services:
   dashboard:
     build:
       context: .
-      dockerfile: apps/dashboard/Dockerfile
+      dockerfile: frontend/Dockerfile
       args:
         VITE_API_URL: ""
     image: abp-siem-dashboard:${SIEM_IMAGE_TAG:-pilot}

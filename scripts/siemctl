@@ -166,8 +166,8 @@ cmd_doctor() {
 cmd_retention() {
   local mode="${1:-}"
   case "$mode" in
-    dry-run) "${COMPOSE[@]}" run --rm retention node apps/retention/dist/index.js --once --dry-run ;;
-    run) "${COMPOSE[@]}" run --rm retention node apps/retention/dist/index.js --once ;;
+    dry-run) "${COMPOSE[@]}" run --rm retention node backend/retention/dist/index.js --once --dry-run ;;
+    run) "${COMPOSE[@]}" run --rm retention node backend/retention/dist/index.js --once ;;
     *) die "Usage: ./scripts/siemctl retention {dry-run|run}" ;;
   esac
 }

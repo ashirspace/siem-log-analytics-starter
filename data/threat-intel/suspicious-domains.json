@@ -1,7 +1,0 @@
-{
-  "_comment": "Safe sample domains using RFC 2606 reserved test TLDs (.test/.invalid) for local demo/testing only.",
-  "domains": [
-    { "domain": "malicious-c2.test", "confidence": 90, "category": "c2" },
-    { "domain": "phishing-portal.invalid", "confidence": 85, "category": "phishing" }
-  ]
-}

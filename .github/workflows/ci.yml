@@ -20,11 +20,8 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Build shared packages
-        run: npm run build:packages
-
-      - name: Build apps
-        run: npm run build:apps
+      - name: Build backend and frontend
+        run: npm run build
 
       - name: Run unit tests
         run: npm run test --workspaces --if-present
@@ -62,11 +59,8 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Build shared packages
-        run: npm run build:packages
-
-      - name: Build apps
-        run: npm run build:apps
+      - name: Build backend and frontend
+        run: npm run build
 
       - name: Start NATS with JetStream enabled
         # A GitHub Actions `services:` container can't override its image's default CMD, and
@@ -90,10 +84,10 @@ jobs:
         run: npm run db:seed
 
       - name: Start API in the background
-        run: nohup node apps/api/dist/index.js > api.log 2>&1 &
+        run: nohup node backend/api/dist/index.js > api.log 2>&1 &
 
       - name: Start worker in the background
-        run: nohup node apps/worker/dist/index.js > worker.log 2>&1 &
+        run: nohup node backend/worker/dist/index.js > worker.log 2>&1 &
 
       - name: Wait for the API to report ready
         run: |

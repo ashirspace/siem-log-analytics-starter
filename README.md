@@ -6,8 +6,7 @@ and normalizes them, evaluates detection rules, calculates explainable risk, and
 alerts with durable evidence in MySQL 8.4.
 
 Start with [docs/START_HERE.md](docs/START_HERE.md). The production behavior is defined
-by `compose.production.yml`, `.env.production`, and the production runbooks—not the
-development Compose file.
+by `compose.production.yml`, `.env.production`, and the production runbooks.
 
 ## Production architecture
 
@@ -34,7 +33,7 @@ Retention service: hourly partitions → 72-hour hot-event window
 
 Only the gateway publishes host ports in production. MySQL, NATS, n8n, the API, the
 worker, the dashboard, and retention service communicate on private Docker networks.
-Archive storage is disabled by default; MySQL is the single event store.
+MySQL is the single event store.
 
 ## Quick start
 
@@ -74,17 +73,16 @@ templates are under `collectors/`.
 ## Repository layout
 
 ```text
-apps/api/             ingestion, management API, health, authenticated Socket.IO
-apps/worker/          parse, normalize, detect, risk, evidence, outbox delivery
-apps/retention/       partition lifecycle, expiry cleanup, retention health
-apps/dashboard/       six-section production operations UI
-packages/database/    MySQL schema and forward-only migrations
-packages/broker/      bounded NATS JetStream configuration
-packages/*            auth, parsing, normalization, enrichment, detection, redaction
-collectors/           application, nginx, Linux, and Windows examples
-infra/gateway/        TLS reverse-proxy configuration
-scripts/siemctl       manager operations CLI
-docs/                 architecture, deployment, security, recovery, and runbooks
+frontend/                 six-section production operations UI
+backend/api/              ingestion, management API, health, authenticated Socket.IO
+backend/worker/           parse, normalize, detect, risk, evidence, outbox delivery
+backend/retention/        partition lifecycle, expiry cleanup, retention health
+backend/packages/         shared auth, broker, parsing, detection, and redaction libraries
+database/                 MySQL schema, seed, and forward-only migrations
+collectors/               application, nginx, Linux, and Windows examples
+infra/gateway/            TLS reverse-proxy configuration
+scripts/siemctl           manager operations CLI
+docs/                     architecture, deployment, security, recovery, and runbooks
 ```
 
 ## Validation

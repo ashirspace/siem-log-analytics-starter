@@ -1,6 +1,6 @@
 # Sigma Rule Support
 
-`packages/detection-engine/src/sigma/loader.ts` implements a **documented subset** of Sigma. It
+`backend/packages/detection-engine/src/sigma/loader.ts` implements a **documented subset** of Sigma. It
 does not claim, and must never be described as, full Sigma compatibility.
 
 ## Supported
@@ -16,7 +16,7 @@ does not claim, and must never be described as, full Sigma compatibility.
 - Conditions: a single selection name, `A and B`, `A or B`, `not A` (exactly two operands, no
   parentheses, no nesting).
 - Field names are resolved against the canonical event via
-  `packages/detection-engine/src/sigma/field-map.ts`, which maps common flat Sigma field names
+  `backend/packages/detection-engine/src/sigma/field-map.ts`, which maps common flat Sigma field names
   (`eventType`, `host`, `user`, `sourceIp`, `processName`, `commandLine`, `message`, ...) onto
   the canonical event's nested structure. An unrecognized field name falls back to a flat
   lookup on the raw event object rather than throwing.
@@ -32,7 +32,7 @@ does not claim, and must never be described as, full Sigma compatibility.
 
 Any of the above, if present in a `.yml` file under `rules/sigma/`, is recorded in that rule's
 `unsupported: string[]` array (visible via `loadSigmaRule`/`loadSigmaDirectory`) and logged as a
-warning by the worker at startup (`apps/worker/src/index.ts`) — it is never silently ignored or
+warning by the worker at startup (`backend/worker/src/index.ts`) — it is never silently ignored or
 treated as if it matched. A rule whose `condition` cannot be compiled at all gets a predicate
 that always returns `false` (fails safe: it simply never fires, rather than firing on every
 event).
@@ -40,7 +40,7 @@ event).
 ## How Sigma rules run
 
 Each loaded `SigmaRule` is wrapped into the same `Rule` interface every native detection rule
-implements (`packages/detection-engine/src/sigma/adapter.ts`), so it is evaluated by
+implements (`backend/packages/detection-engine/src/sigma/adapter.ts`), so it is evaluated by
 `DetectionEngine.evaluate()` exactly like `AUTH-BRUTE-FORCE-001` or any other built-in rule —
 Sigma rules are not UI-only metadata (spec §14). A matching Sigma rule creates a real alert with
 `ruleId` prefixed `SIGMA-<sigma-id>` and `ruleType: 'sigma'`.
@@ -49,7 +49,7 @@ Sigma rules are not UI-only metadata (spec §14). A matching Sigma rule creates 
 
 `rules/sigma/brute_force_authentication.yml` and `rules/sigma/suspicious_powershell.yml` are
 both fully supported by this loader (verified by
-`packages/detection-engine/src/__tests__/sigma-loader.test.ts`, which asserts their
+`backend/packages/detection-engine/src/__tests__/sigma-loader.test.ts`, which asserts their
 `unsupported` array is empty and exercises their predicates against synthetic events). Both
 rules functionally duplicate a native rule (`AUTH-BRUTE-FORCE-001` and
 `PROC-ENCODED-POWERSHELL-001` respectively) — they exist as portable examples showing the Sigma

@@ -69,28 +69,17 @@ and exception presence.
 
 ## Production architecture
 
-The repository's single-node Docker Compose profile is for development and acceptance testing.
-It is not a terabyte-scale deployment target.
-
-For production:
+The production pilot is intentionally a single Linux server running
+`compose.production.yml`.
 
 1. Run collectors close to each source with durable filesystem queues.
-2. Put the ingestion API behind a TLS load balancer and WAF; do not expose MySQL, JetStream,
-   Redis, object storage, metrics, or dashboards publicly.
-3. Run a three- or five-node JetStream cluster across failure domains, with authenticated
-   accounts, TLS, replicated streams, capacity limits, and monitored consumer lag.
-4. Run multiple API and worker replicas. Scale workers from measured JetStream pending/lag and
-   processing latency, not CPU alone.
-5. Use Redis for distributed suppression/correlation state and S3-compatible immutable object
-   storage with versioning/object lock where evidence requirements demand it.
-6. Keep alert, incident, rule, user, and audit workflow data in highly available MySQL.
-7. Before sustained enterprise volume, complete the ClickHouse event-store cutover described in
-   `docs/SCALING_PATH.md`; the current MySQL event path must not be represented as terabyte-ready.
-8. Back up and restore-test every stateful system. Use immutable image digests and an external
-   secret manager; do not place production secrets in Compose or source control.
-
-Set `NATS_STREAM_REPLICAS=3` only when connected to a real three-node JetStream cluster. The local
-single-node profile must remain at `1`.
+2. Expose only the TLS gateway; keep MySQL, NATS, n8n, API, worker, retention, and dashboard
+   containers on private Docker networks.
+3. Keep `NATS_STREAM_REPLICAS=1` and enforce the configured stream age/byte bounds.
+4. Keep correlation state and the 72-hour event window in MySQL.
+5. Back up and restore-test MySQL, NATS, and n8n volumes. Keep secrets outside source control.
+6. Measure real ABP Live volume before changing capacity. Multi-host scale is a separate,
+   explicitly approved architecture project and is not represented by this pilot.
 
 ## Accuracy gates
 
@@ -102,11 +91,8 @@ Production promotion requires all of the following:
 - duplicate delivery, replay, partial outage, broker failover, database failover, and collector
   disk-pressure tests pass;
 - alert investigations show the source event evidence, not inferred facts;
-- GeoIP is labeled approximate and private addresses are never geolocated;
-- threat-intelligence feeds are licensed, current, monitored for staleness, and replace the
-  repository's demonstration IOC files;
 - false-positive review and rule approval are owned by named detection engineers;
-- the Prometheus alerts in `infra/monitoring/alerts.yml` reach the production on-call system.
+- health and retention alerts reach the production on-call owner.
 
 ## Capacity validation
 
@@ -120,14 +106,9 @@ infrastructure with ABP Live's real event-size and burst distribution.
 
 ## Fail-closed production behavior
 
-Production startup rejects the bundled `THREAT_INTEL_PROVIDER=local` demonstration fixtures.
-Set the provider to `none` to report reputation as unknown without inventing evidence, or
-implement and validate the licensed ABP Live threat-intelligence feed before promotion.
-Configured but unimplemented remote provider names also fail startup instead of silently
-returning an empty result.
-
-The unauthenticated v1 dashboard routes and synthetic event generator are registered only in
-development. Production events, reports, alerts, incidents, rules, audit data, and Socket.IO
-streams require a JWT and are tenant-scoped. A failed enrichment/detection/alert write leaves the
-event unacknowledged for bounded JetStream redelivery; completed detections and alert-event links
-carry idempotency constraints so retries do not create duplicate investigations.
+Legacy unauthenticated routes, synthetic attack generators, report/incident modules, optional
+analytics stores, GeoIP, and external threat-intelligence adapters are absent from the production
+source. Management APIs and Socket.IO require a JWT and are tenant-scoped. A failed
+enrichment/detection/alert write leaves the event unacknowledged for bounded JetStream redelivery;
+completed detections and alert-event links carry idempotency constraints so retries do not create
+duplicate investigations.

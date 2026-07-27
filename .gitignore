@@ -6,7 +6,7 @@ build/
 !.env.example
 !.env.production.example
 *.log
-apps/api/data/
+backend/api/data/
 reports/**
 !reports/.gitkeep
 archive/**

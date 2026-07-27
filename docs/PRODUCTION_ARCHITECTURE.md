@@ -21,9 +21,9 @@ Fluent Bit / HTTP clients
 ```
 
 Only gateway ports 80 and 443 are published. MySQL, NATS, API, worker health, retention,
-and n8n are private on the backend network. `ARCHIVE_PROVIDER=none` prevents a redundant
-raw-event filesystem copy. The retention service creates future partitions, drops
-expired partitions, cleans secondary tables, and records each run.
+and n8n are private on the backend network. MySQL is the only event store. The retention
+service creates future partitions, drops expired partitions, cleans secondary tables,
+and records each run.
 
 JetStream streams are separated into raw, normalized, and alert/operational streams.
 Each has maximum age and maximum bytes, uses file storage, and discards oldest messages

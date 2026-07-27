@@ -1,8 +1,0 @@
-{
-  "_comment": "Safe, documentation-range sample IOCs (RFC 5737 TEST-NET-3, 203.0.113.0/24) for local demo/testing only. Replace with a real feed for production use; never treated as live threat intelligence.",
-  "ips": [
-    { "ip": "203.0.113.66", "confidence": 90, "category": "c2", "description": "Sample flagged C2 IP (documentation range)" },
-    { "ip": "203.0.113.77", "confidence": 75, "category": "brute-force-source", "description": "Sample flagged brute-force source (documentation range)" },
-    { "ip": "203.0.113.100", "confidence": 95, "category": "malware-distribution", "description": "Sample flagged malware host (documentation range)" }
-  ]
-}
