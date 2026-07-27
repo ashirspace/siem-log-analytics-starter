@@ -96,7 +96,16 @@ export const envSchema = z.object({
   INGEST_STREAM_MAX_BYTES: z.coerce.number().int().positive().default(256 * 1024 * 1024),
   INGEST_STREAM_MAX_EVENTS: z.coerce.number().int().positive().max(1_000_000).default(100_000),
   SOURCE_DELAYED_AFTER_SECONDS: z.coerce.number().int().positive().default(120),
-  SOURCE_DISCONNECTED_AFTER_SECONDS: z.coerce.number().int().positive().default(600)
+  SOURCE_DISCONNECTED_AFTER_SECONDS: z.coerce.number().int().positive().default(600),
+  CONNECTOR_RUNNER_ENABLED: boolFromEnv.default('true'),
+  CONNECTOR_RUNNER_PORT: z.coerce.number().int().positive().default(9300),
+  CONNECTOR_RUNNER_POLL_INTERVAL_MS: z.coerce.number().int().min(1000).default(10_000),
+  CONNECTOR_DEFAULT_TIMEOUT_MS: z.coerce.number().int().min(1000).max(60_000).default(10_000),
+  CONNECTOR_MAX_RESPONSE_BYTES: z.coerce.number().int().min(1024).default(5 * 1024 * 1024),
+  CONNECTOR_MAX_EVENTS_PER_RUN: z.coerce.number().int().min(1).max(10_000).default(1000),
+  CONNECTOR_MAX_PAGES_PER_RUN: z.coerce.number().int().min(1).max(100).default(20),
+  CONNECTOR_ALLOW_PRIVATE_NETWORKS: boolFromEnv.default('false'),
+  CONNECTOR_ALLOW_INSECURE_HTTP: boolFromEnv.default('false')
 }).superRefine((config, context) => {
   const configuredKeys = [
     ...(config.INGEST_API_KEYS?.split(',') ?? []),
@@ -119,6 +128,9 @@ export const envSchema = z.object({
   }
   if (config.NODE_ENV === 'production' && config.AWS_ENDPOINT_URL) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['AWS_ENDPOINT_URL'], message: 'Production must use native AWS service endpoints, not LocalStack' });
+  }
+  if (config.NODE_ENV === 'production' && config.CONNECTOR_ALLOW_INSECURE_HTTP) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['CONNECTOR_ALLOW_INSECURE_HTTP'], message: 'Production HTTP connectors must use HTTPS' });
   }
   if (
     config.NODE_ENV === 'production' &&

@@ -50,6 +50,8 @@ services:
   api:
     environment:
       <<: *local-aws-env
+      CONNECTOR_ALLOW_INSECURE_HTTP: ${CONNECTOR_ALLOW_INSECURE_HTTP:-true}
+      CONNECTOR_ALLOW_PRIVATE_NETWORKS: ${CONNECTOR_ALLOW_PRIVATE_NETWORKS:-true}
     depends_on:
       localstack:
         condition: service_healthy
@@ -57,6 +59,15 @@ services:
   worker:
     environment:
       <<: *local-aws-env
+    depends_on:
+      localstack:
+        condition: service_healthy
+
+  connector-runner:
+    environment:
+      <<: *local-aws-env
+      CONNECTOR_ALLOW_INSECURE_HTTP: ${CONNECTOR_ALLOW_INSECURE_HTTP:-true}
+      CONNECTOR_ALLOW_PRIVATE_NETWORKS: ${CONNECTOR_ALLOW_PRIVATE_NETWORKS:-true}
     depends_on:
       localstack:
         condition: service_healthy

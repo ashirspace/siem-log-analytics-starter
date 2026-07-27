@@ -7,6 +7,7 @@ import { createGunzip } from 'node:zlib';
 import { loadConfig } from '@siem/config';
 import { createLogger } from '@siem/logger';
 import { AwsBroker, subjects } from '@siem/broker';
+import { ConnectorError } from '@siem/connectors';
 import { getDb, schema } from '@siem/database';
 import { and, eq, sql } from 'drizzle-orm';
 import cors from 'cors';
@@ -23,6 +24,7 @@ import { registerSourceRoutes } from './routes/sources.js';
 import { registerAuditRoutes } from './routes/audit.js';
 import { registerUserRoutes } from './routes/users.js';
 import { registerEventRoutes } from './routes/events.js';
+import { registerConnectorRoutes } from './routes/connectors.js';
 import {
   ingestBatchSize,
   ingestBytesTotal,
@@ -85,7 +87,13 @@ app.use((req, res, next) => {
   next();
 });
 app.use(cors({ origin: allowedOrigins, credentials: true }));
-app.use(express.json({ limit: config.INGEST_BODY_LIMIT, type: ['application/json', 'application/*+json'] }));
+app.use(express.json({
+  limit: config.INGEST_BODY_LIMIT,
+  type: ['application/json', 'application/*+json'],
+  verify: (req, _res, buffer) => {
+    (req as express.Request & { rawBody?: Buffer }).rawBody = Buffer.from(buffer);
+  }
+}));
 app.use(metricsMiddleware);
 registerMetricsRoute(app);
 
@@ -114,6 +122,23 @@ registerSourceRoutes(app, {
 registerAuditRoutes(app, { db, accessSecret: config.JWT_ACCESS_SECRET });
 registerUserRoutes(app, { db, accessSecret: config.JWT_ACCESS_SECRET });
 registerEventRoutes(app, { db, accessSecret: config.JWT_ACCESS_SECRET });
+registerConnectorRoutes(app, {
+  db,
+  broker,
+  logsRawSubject: subjectNames.logsRaw,
+  accessSecret: config.JWT_ACCESS_SECRET,
+  apiKeyHashSecret: config.API_KEY_HASH_SECRET,
+  publicBaseUrl: config.PUBLIC_BASE_URL,
+  limits: {
+    defaultTimeoutMs: config.CONNECTOR_DEFAULT_TIMEOUT_MS,
+    maxResponseBytes: config.CONNECTOR_MAX_RESPONSE_BYTES,
+    maxEventsPerRun: config.CONNECTOR_MAX_EVENTS_PER_RUN,
+    maxPagesPerRun: config.CONNECTOR_MAX_PAGES_PER_RUN,
+    allowPrivateNetworks: config.CONNECTOR_ALLOW_PRIVATE_NETWORKS,
+    allowInsecureHttp: config.CONNECTOR_ALLOW_INSECURE_HTTP
+  },
+  logger
+});
 
 app.get('/api/health', (_req, res) => {
   res.json({ status: 'ok', service: 'siem-api', now: new Date().toISOString() });
@@ -489,6 +514,13 @@ function requireJsonContentType(req: express.Request, res: express.Response, nex
 app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
   logger.error({ err: error }, 'Request failed');
   if (error instanceof IngestHttpError) return res.status(error.status).json({ error: error.message });
+  if (error instanceof ConnectorError) {
+    const status = error.code === 'AUTHENTICATION_FAILED' ? 422 :
+      error.code === 'RUN_ALREADY_ACTIVE' || error.code === 'CONNECTOR_DISABLED' ? 409 :
+      error.code === 'SSRF_BLOCKED' || error.code === 'INVALID_RESPONSE' || error.code === 'PAGINATION_ERROR' ? 400 :
+      502;
+    return res.status(status).json({ error: error.message, code: error.code });
+  }
   if (typeof error === 'object' && error && 'type' in error && error.type === 'entity.too.large') {
     return res.status(413).json({ error: `Request body exceeds ${config.INGEST_BODY_LIMIT}` });
   }

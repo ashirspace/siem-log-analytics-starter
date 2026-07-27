@@ -43,5 +43,15 @@ describe('rbac', () => {
   it('grants read_only read permissions but never write', () => {
     expect(hasPermission('read_only', 'alerts:read')).toBe(true);
     expect(hasPermission('read_only', 'alerts:write')).toBe(false);
+    expect(hasPermission('read_only', 'connectors:read')).toBe(true);
+    expect(hasPermission('read_only', 'connectors:update')).toBe(false);
+  });
+
+  it('separates connector execution, update, and delete privileges', () => {
+    expect(hasPermission('soc_analyst', 'connectors:execute')).toBe(true);
+    expect(hasPermission('soc_analyst', 'connectors:update')).toBe(false);
+    expect(hasPermission('soc_manager', 'connectors:update')).toBe(true);
+    expect(hasPermission('soc_manager', 'connectors:delete')).toBe(false);
+    expect(hasPermission('security_admin', 'connectors:delete')).toBe(true);
   });
 });

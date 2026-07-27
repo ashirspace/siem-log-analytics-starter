@@ -120,9 +120,10 @@ cmd_reconnect() {
   need docker
   "${COMPOSE[@]}" up -d mysql
   wait_healthy mysql
-  "${COMPOSE[@]}" up -d --force-recreate worker api
+  "${COMPOSE[@]}" up -d --force-recreate worker api connector-runner
   wait_healthy worker
   wait_healthy api
+  wait_healthy connector-runner
   "${COMPOSE[@]}" up -d dashboard gateway
   wait_healthy dashboard
   wait_healthy gateway
@@ -175,7 +176,7 @@ cmd_backup() {
   stamp="$(date -u +%Y%m%dT%H%M%SZ)"
   backup_dir="${ROOT_DIR}/backups/${stamp}"
   mkdir -p "${backup_dir}"
-  tables="tenants users sources source_api_keys rules alerts alert_evidence audit_log automation_outbox"
+  tables="tenants users sources source_api_keys connectors connector_runs connector_webhook_keys rules alerts alert_evidence audit_log automation_outbox"
   [[ "$full" == "--full" ]] && tables="${tables} events_hot event_dedup dead_letter_events retention_history"
   "${COMPOSE[@]}" exec -T mysql mysqldump -u root --password="${MYSQL_ROOT_PASSWORD}" "${MYSQL_DATABASE}" ${tables} > "${backup_dir}/siem.sql"
   "${COMPOSE[@]}" exec -T n8n tar -C /home/node -czf - .n8n > "${backup_dir}/n8n.tar.gz"

@@ -1,6 +1,7 @@
 export * from './enums.js';
 export * from './tenancy.js';
 export * from './sources.js';
+export * from './connectors.js';
 export * from './events.js';
 export * from './rules.js';
 export * from './alerts.js';

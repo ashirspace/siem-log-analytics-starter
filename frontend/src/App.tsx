@@ -11,6 +11,9 @@ import { RulesPage } from './pages/Rules';
 import { RuleDetailPage } from './pages/RuleDetail';
 import { SourcesPage } from './pages/Sources';
 import { SystemHealthPage } from './pages/SystemHealth';
+import { ConnectorsPage } from './pages/Connectors';
+import { ConnectorFormPage } from './pages/ConnectorForm';
+import { ConnectorDetailPage } from './pages/ConnectorDetail';
 
 export default function App() {
   const connectionStatus = useConnectionStatus();
@@ -32,6 +35,10 @@ export default function App() {
         <Route path="rules" element={<RulesPage />} />
         <Route path="rules/:id" element={<RuleDetailPage />} />
         <Route path="sources" element={<SourcesPage />} />
+        <Route path="connectors" element={<ConnectorsPage />} />
+        <Route path="connectors/new" element={<ConnectorFormPage />} />
+        <Route path="connectors/:id" element={<ConnectorDetailPage />} />
+        <Route path="connectors/:id/edit" element={<ConnectorFormPage />} />
         <Route path="system-health" element={<SystemHealthPage />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />

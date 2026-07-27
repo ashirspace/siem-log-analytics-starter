@@ -24,6 +24,11 @@ export type Permission =
   | 'users:manage'
   | 'settings:manage'
   | 'sources:manage'
+  | 'connectors:read'
+  | 'connectors:create'
+  | 'connectors:update'
+  | 'connectors:delete'
+  | 'connectors:execute'
   | 'audit:read';
 
 const rolePermissions: Record<Role, Permission[]> = {
@@ -42,6 +47,11 @@ const rolePermissions: Record<Role, Permission[]> = {
     'users:manage',
     'settings:manage',
     'sources:manage',
+    'connectors:read',
+    'connectors:create',
+    'connectors:update',
+    'connectors:delete',
+    'connectors:execute',
     'audit:read'
   ],
   security_admin: [
@@ -57,6 +67,11 @@ const rolePermissions: Record<Role, Permission[]> = {
     'reports:generate',
     'settings:manage',
     'sources:manage',
+    'connectors:read',
+    'connectors:create',
+    'connectors:update',
+    'connectors:delete',
+    'connectors:execute',
     'audit:read'
   ],
   soc_manager: [
@@ -69,6 +84,10 @@ const rolePermissions: Record<Role, Permission[]> = {
     'reports:read',
     'reports:generate',
     'sources:manage',
+    'connectors:read',
+    'connectors:create',
+    'connectors:update',
+    'connectors:execute',
     'audit:read'
   ],
   soc_analyst: [
@@ -78,9 +97,11 @@ const rolePermissions: Record<Role, Permission[]> = {
     'incidents:read',
     'incidents:write',
     'rules:read',
-    'reports:read'
+    'reports:read',
+    'connectors:read',
+    'connectors:execute'
   ],
-  read_only: ['events:read', 'alerts:read', 'incidents:read', 'rules:read', 'reports:read'],
+  read_only: ['events:read', 'alerts:read', 'incidents:read', 'rules:read', 'reports:read', 'connectors:read'],
   integration_service: ['events:ingest']
 };
 

@@ -28,6 +28,9 @@ TLS gateway ──► API ──► SNS logs topic
                               ▼
                          signed n8n webhook
 
+External APIs ──► Connector runner ──► the same SNS logs topic
+Webhooks ───────► API webhook route ─► the same SNS logs topic
+
 Retention service: hourly partitions → 72-hour hot-event window
 ```
 
@@ -77,6 +80,7 @@ templates are under `collectors/`.
 frontend/                 six-section production operations UI
 backend/api/              ingestion, management API, health, authenticated Socket.IO
 backend/worker/           parse, normalize, detect, risk, evidence, outbox delivery
+backend/connector-runner/ scheduled HTTP collection, checkpoints, health, and metrics
 backend/retention/        partition lifecycle, expiry cleanup, retention health
 backend/packages/         shared auth, broker, parsing, detection, and redaction libraries
 database/                 MySQL schema, seed, and forward-only migrations
@@ -134,6 +138,7 @@ latency. The administrator token is used only for read-only before/after statist
 - [Architecture](docs/PRODUCTION_ARCHITECTURE.md)
 - [Manager deployment](docs/MANAGER_DEPLOYMENT.md)
 - [Source onboarding](docs/SOURCE_ONBOARDING.md)
+- [HTTP connectors](docs/HTTP_CONNECTORS.md)
 - [Detection and risk](docs/DETECTION_AND_RISK.md)
 - [Retention](docs/RETENTION_POLICY.md)
 - [n8n automation](docs/N8N_AUTOMATION.md)

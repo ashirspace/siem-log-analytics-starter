@@ -69,6 +69,20 @@ export const ingestPublishDuration = new Histogram({
   registers: [registry]
 });
 
+export const connectorWebhookRequestsTotal = new Counter({
+  name: 'siem_connector_webhook_requests_total',
+  help: 'Webhook connector requests by outcome',
+  labelNames: ['outcome'] as const,
+  registers: [registry]
+});
+
+export const connectorWebhookRejectedTotal = new Counter({
+  name: 'siem_connector_webhook_rejected_total',
+  help: 'Rejected webhook connector requests by safe reason',
+  labelNames: ['reason'] as const,
+  registers: [registry]
+});
+
 export function metricsMiddleware(req: Request, res: Response, next: NextFunction): void {
   const start = process.hrtime.bigint();
   res.on('finish', () => {

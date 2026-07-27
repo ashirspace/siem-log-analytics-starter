@@ -32,6 +32,8 @@ check "Source API-key lifecycle routes present" bash -c \
   "grep -q \"keys/rotate\" backend/api/src/routes/sources.ts && grep -q \"keys/:keyId\" backend/api/src/routes/sources.ts"
 check "Evidence table present" grep -q 'CREATE TABLE `alert_evidence`' database/migrations/0006_abp_production_pilot.sql
 check "Outbox table present" grep -q 'CREATE TABLE `automation_outbox`' database/migrations/0006_abp_production_pilot.sql
+check "HTTP connector tables present" bash -c \
+  "grep -q 'CREATE TABLE \`connectors\`' database/migrations/0007_http_connectors.sql && grep -q 'CREATE TABLE \`connector_runs\`' database/migrations/0007_http_connectors.sql"
 check "72-hour retention configured" grep -q '^EVENT_RETENTION_HOURS=72' .env.production.example
 check "Manager reconnect command present" grep -q '^cmd_reconnect()' scripts/siemctl
 
@@ -50,6 +52,9 @@ if [[ -f "${ENV_FILE}" ]]; then
   check "API is healthy" curl "${curl_args[@]}" "${PUBLIC_BASE_URL}/health/ready"
   check "Worker is healthy" bash -c \
     'id=$("${@}" ps -q worker); [[ -n "$id" && "$(docker inspect --format "{{.State.Health.Status}}" "$id")" == healthy ]]' \
+    bash "${COMPOSE[@]}"
+  check "Connector runner is healthy" bash -c \
+    'id=$("${@}" ps -q connector-runner); [[ -n "$id" && "$(docker inspect --format "{{.State.Health.Status}}" "$id")" == healthy ]]' \
     bash "${COMPOSE[@]}"
   check "Retention job is healthy" bash -c \
     'id=$("${@}" ps -q retention); [[ -n "$id" && "$(docker inspect --format "{{.State.Health.Status}}" "$id")" == healthy ]]' \

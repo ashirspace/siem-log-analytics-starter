@@ -46,6 +46,15 @@ x-app-env: &app-env
   N8N_MAX_ATTEMPTS: ${N8N_MAX_ATTEMPTS:-8}
   SOURCE_DELAYED_AFTER_SECONDS: ${SOURCE_DELAYED_AFTER_SECONDS:-120}
   SOURCE_DISCONNECTED_AFTER_SECONDS: ${SOURCE_DISCONNECTED_AFTER_SECONDS:-600}
+  CONNECTOR_RUNNER_ENABLED: ${CONNECTOR_RUNNER_ENABLED:-true}
+  CONNECTOR_RUNNER_PORT: ${CONNECTOR_RUNNER_PORT:-9300}
+  CONNECTOR_RUNNER_POLL_INTERVAL_MS: ${CONNECTOR_RUNNER_POLL_INTERVAL_MS:-10000}
+  CONNECTOR_DEFAULT_TIMEOUT_MS: ${CONNECTOR_DEFAULT_TIMEOUT_MS:-10000}
+  CONNECTOR_MAX_RESPONSE_BYTES: ${CONNECTOR_MAX_RESPONSE_BYTES:-5242880}
+  CONNECTOR_MAX_EVENTS_PER_RUN: ${CONNECTOR_MAX_EVENTS_PER_RUN:-1000}
+  CONNECTOR_MAX_PAGES_PER_RUN: ${CONNECTOR_MAX_PAGES_PER_RUN:-20}
+  CONNECTOR_ALLOW_PRIVATE_NETWORKS: ${CONNECTOR_ALLOW_PRIVATE_NETWORKS:-false}
+  CONNECTOR_ALLOW_INSECURE_HTTP: ${CONNECTOR_ALLOW_INSECURE_HTTP:-false}
 
 services:
   mysql:
@@ -106,6 +115,8 @@ services:
       INGEST_BODY_LIMIT: ${INGEST_BODY_LIMIT:-5mb}
       INGEST_MAX_BATCH_SIZE: ${INGEST_MAX_BULK_EVENTS:-1000}
       INGEST_PUBLISH_CONCURRENCY: ${INGEST_PUBLISH_CONCURRENCY:-32}
+    env_file:
+      - .env.production
     expose: ["4000"]
     networks: [frontend, backend, broker]
     depends_on:
@@ -119,6 +130,29 @@ services:
     restart: unless-stopped
     mem_limit: 512m
     cpus: 1.0
+    logging: *default-logging
+
+  connector-runner:
+    build:
+      context: .
+      dockerfile: backend/connector-runner/Dockerfile
+    image: abp-siem-connector-runner:${SIEM_IMAGE_TAG:-pilot}
+    environment: *app-env
+    env_file:
+      - .env.production
+    expose: ["9300"]
+    networks: [backend, broker]
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:9300/health/ready').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+    mem_limit: 384m
+    cpus: 0.75
     logging: *default-logging
 
   worker:

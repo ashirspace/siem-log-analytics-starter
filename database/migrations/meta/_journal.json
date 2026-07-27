@@ -50,6 +50,13 @@
       "when": 1785070000000,
       "tag": "0006_abp_production_pilot",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "5",
+      "when": 1785220000000,
+      "tag": "0007_http_connectors",
+      "breakpoints": true
     }
   ]
 }

@@ -1,0 +1,63 @@
+[
+  {
+    "templateId": "generic-rest-api",
+    "name": "Generic Security Events API",
+    "description": "Configuration starter for a JSON REST API. Verify paths against the provider documentation.",
+    "connectorType": "http_pull",
+    "source": "generic-security-api",
+    "sourceType": "cloud",
+    "httpMethod": "GET",
+    "authenticationType": "bearer_token",
+    "credentialReference": "GENERIC_SECURITY_API_TOKEN",
+    "pollingIntervalSeconds": 300,
+    "eventsPath": "data.events",
+    "paginationType": "cursor",
+    "paginationParameter": "cursor",
+    "nextCursorPath": "data.nextCursor",
+    "timeoutMs": 10000
+  },
+  {
+    "templateId": "github-audit-style",
+    "name": "GitHub Audit Events",
+    "description": "Audit-style starter only; vendor compatibility is not claimed.",
+    "connectorType": "http_pull",
+    "source": "github-audit",
+    "sourceType": "saas",
+    "httpMethod": "GET",
+    "authenticationType": "bearer_token",
+    "credentialReference": "GITHUB_AUDIT_TOKEN",
+    "pollingIntervalSeconds": 300,
+    "eventsPath": "$",
+    "paginationType": "timestamp",
+    "timestampParameter": "phrase",
+    "timeoutMs": 10000
+  },
+  {
+    "templateId": "cloudflare-security-style",
+    "name": "Cloudflare Security Events",
+    "description": "Security-events-style starter only; vendor compatibility is not claimed.",
+    "connectorType": "http_pull",
+    "source": "cloudflare-security",
+    "sourceType": "cloud",
+    "httpMethod": "GET",
+    "authenticationType": "bearer_token",
+    "credentialReference": "CLOUDFLARE_API_TOKEN",
+    "pollingIntervalSeconds": 300,
+    "eventsPath": "result",
+    "paginationType": "cursor",
+    "paginationParameter": "cursor",
+    "nextCursorPath": "result_info.cursors.after",
+    "timeoutMs": 10000
+  },
+  {
+    "templateId": "internal-application-webhook",
+    "name": "Internal Application Webhook",
+    "description": "Authenticated push endpoint for application security events.",
+    "connectorType": "webhook",
+    "source": "internal-app",
+    "sourceType": "application",
+    "authenticationType": "none",
+    "paginationType": "none",
+    "enabled": true
+  }
+]
