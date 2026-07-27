@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router';
 import { API_URL, apiV2, getAccessToken } from '../lib/apiClient';
 import type { IncidentDetailV2, IncidentStatus } from '../types-v2';
 import { ErrorState, LoadingState } from '../components/StateViews';

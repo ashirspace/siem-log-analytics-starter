@@ -1,6 +1,6 @@
 # Build context is the repo root (docker-compose.yml build.context: .) because this is now an
 # npm workspace member sharing the root lockfile, even though it has no @siem/* dependency yet.
-FROM node:22-alpine AS build
+FROM node:22.22.0-alpine3.22 AS build
 WORKDIR /app
 
 COPY package.json package-lock.json ./

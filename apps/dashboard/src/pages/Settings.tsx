@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { ApiError, apiV2 } from '../lib/apiClient';
 import { useAuth } from '../lib/auth';
 import type { UserAccount, UserRole } from '../types-v2';

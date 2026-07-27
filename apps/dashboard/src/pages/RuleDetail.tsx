@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router';
 import { ApiError, apiV2 } from '../lib/apiClient';
 import type { RuleEditableFields, RuleV2, RuleVersionEntry, SeverityV2 } from '../types-v2';
 import { ErrorState, LoadingState } from '../components/StateViews';

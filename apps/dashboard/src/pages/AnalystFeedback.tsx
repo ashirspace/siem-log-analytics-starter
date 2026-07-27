@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { ApiError, apiV2 } from '../lib/apiClient';
 import type { FeedbackHistoryEntry, FeedbackType, TuningRecommendationEntry } from '../types-v2';
 import { EmptyState, ErrorState, LoadingState, PermissionDeniedState } from '../components/StateViews';

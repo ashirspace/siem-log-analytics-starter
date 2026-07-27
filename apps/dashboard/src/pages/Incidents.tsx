@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { apiV2 } from '../lib/apiClient';
 import type { IncidentV2 } from '../types-v2';
 import { EmptyState, ErrorState, LoadingState } from '../components/StateViews';
