@@ -40,6 +40,8 @@ export interface AlertV2 {
 
 export interface AlertDetailV2 extends AlertV2 {
   events: InvestigationEvent[];
+  evidence: Array<{ id: string; originalEventId: string | null; eventTimestamp: string; eventSnapshot: Record<string, unknown>; createdAt: string }>;
+  automation: Array<{ id: string; status: string; attemptCount: number; lastError: string | null; deliveredAt: string | null }>;
   comments: Array<{ id: string; authorId: string | null; body: string; createdAt: string }>;
   statusHistory: Array<{ id: string; fromStatus: AlertStatus | null; toStatus: AlertStatus; reason: string | null; createdAt: string }>;
   feedback: Array<{ id: string; feedbackType: string; reason: string | null; createdAt: string }>;
@@ -196,7 +198,16 @@ export interface SourceV2 {
   name: string;
   sourceType: string;
   integration: string | null;
+  parserName: string;
+  enabled: boolean;
+  status: string;
+  health: 'healthy' | 'delayed' | 'disconnected' | 'disabled';
+  lastSeenAt: string | null;
   lastEventAt: string | null;
+  lastError: string | null;
+  eventsReceived: number;
+  eventsRejected: number;
+  ingestionEndpoint: string;
   silenceThresholdMinutes: number;
   silent: boolean;
 }
@@ -328,10 +339,14 @@ export interface UserAccount {
 
 export interface OverviewData {
   totalEvents: number;
+  eventsLastHour: number;
+  eventsLast24Hours: number;
+  logsPerMinute: number;
   eventsPerSecondLastHour: number;
   openAlerts: number;
   criticalAlerts: number;
-  activeIncidents: number;
+  connectedSources: number;
+  disconnectedSources: number;
   alertsBySeverity: Array<{ severity: SeverityV2; value: number }>;
   topRules: Array<{ ruleKey: string; name: string; value: number }>;
   recentCriticalAlerts: AlertV2[];

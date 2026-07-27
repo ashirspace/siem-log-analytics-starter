@@ -19,17 +19,22 @@ export function OverviewPage() {
     <>
       <div className="topbar">
         <div>
-          <p className="eyebrow">SOC Overview</p>
-          <h1>Live posture</h1>
-          <p className="page-description">A clear view of your current risk, active investigations, and data coverage.</p>
+          <p className="eyebrow">ABP SIEM production pilot</p>
+          <h1>Overview</h1>
+          <p className="page-description">Ingestion, alerting, source coverage, and the 72-hour hot-log window at a glance.</p>
         </div>
       </div>
 
       <div className="metric-grid">
         <div className="metric">
-          <p>Total events</p>
-          <strong>{data.totalEvents.toLocaleString()}</strong>
-          <span>{data.eventsPerSecondLastHour} events/sec (last hour avg)</span>
+          <p>Events in last hour</p>
+          <strong>{data.eventsLastHour.toLocaleString()}</strong>
+          <span>{data.logsPerMinute} logs/minute</span>
+        </div>
+        <div className="metric">
+          <p>Events in last 24 hours</p>
+          <strong>{data.eventsLast24Hours.toLocaleString()}</strong>
+          <span>Hot storage retains 72 hours</span>
         </div>
         <div className="metric">
           <p>Open alerts</p>
@@ -42,9 +47,9 @@ export function OverviewPage() {
           <span>severity critical, still open</span>
         </div>
         <div className="metric">
-          <p>Active incidents</p>
-          <strong>{data.activeIncidents}</strong>
-          <span>not resolved or closed</span>
+          <p>Connected sources</p>
+          <strong>{data.connectedSources}</strong>
+          <span>{data.disconnectedSources} disconnected</span>
         </div>
       </div>
 

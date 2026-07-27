@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import { apiV2 } from '../lib/apiClient';
 import type { AlertDetailV2, AlertStatus } from '../types-v2';
 import { ErrorState, LoadingState } from '../components/StateViews';
@@ -15,7 +15,6 @@ const STATUS_OPTIONS: AlertStatus[] = [
   'closed',
   'reopened'
 ];
-const FEEDBACK_OPTIONS = ['true_positive', 'false_positive', 'expected_activity', 'duplicate', 'needs_more_data'];
 
 function unique(values: Array<string | null | undefined>): string[] {
   return [...new Set(values.filter((value): value is string => Boolean(value)))];
@@ -36,7 +35,6 @@ function connectionLabel(value: string | null | undefined): string {
 export function AlertDetailPage() {
   const { id } = useParams<{ id: string }>();
   const queryClient = useQueryClient();
-  const navigate = useNavigate();
   const [comment, setComment] = useState('');
 
   const { data: alert, error, isLoading } = useQuery({
@@ -52,27 +50,12 @@ export function AlertDetailPage() {
     onSuccess: invalidate
   });
 
-  const feedbackMutation = useMutation({
-    mutationFn: (feedbackType: string) =>
-      apiV2(`/api/v2/alerts/${id}/feedback`, { method: 'POST', body: JSON.stringify({ feedbackType }) }),
-    onSuccess: invalidate
-  });
-
   const commentMutation = useMutation({
     mutationFn: (body: string) => apiV2(`/api/v2/alerts/${id}/comments`, { method: 'POST', body: JSON.stringify({ body }) }),
     onSuccess: () => {
       setComment('');
       invalidate();
     }
-  });
-
-  const createIncidentMutation = useMutation({
-    mutationFn: () =>
-      apiV2<{ id: string }>('/api/v2/incidents', {
-        method: 'POST',
-        body: JSON.stringify({ title: alert?.title, priority: alert?.severity, alertIds: [id] })
-      }),
-    onSuccess: (incident) => navigate(`/incidents/${incident.id}`)
   });
 
   if (isLoading) return <LoadingState label="Loading alert…" />;
@@ -121,9 +104,6 @@ export function AlertDetailPage() {
               </option>
             ))}
           </select>
-          <button onClick={() => createIncidentMutation.mutate()} disabled={createIncidentMutation.isPending}>
-            Create incident
-          </button>
         </div>
       </div>
 
@@ -174,6 +154,34 @@ export function AlertDetailPage() {
           )}
         </div>
       </section>
+
+      <div className="two-column">
+        <section className="panel">
+          <div className="panel-heading"><h2>Durable evidence snapshot</h2></div>
+          <div style={{ padding: 18 }}>
+            <p>{alert.evidence.length} snapshot{alert.evidence.length === 1 ? '' : 's'} retained after hot logs expire.</p>
+            {alert.evidence.slice(0, 3).map((item) => (
+              <details key={item.id}>
+                <summary>{new Date(item.eventTimestamp).toLocaleString()} · {item.originalEventId ?? 'event unavailable'}</summary>
+                <pre className="summary">{JSON.stringify(item.eventSnapshot, null, 2)}</pre>
+              </details>
+            ))}
+          </div>
+        </section>
+        <section className="panel">
+          <div className="panel-heading"><h2>n8n delivery</h2></div>
+          <div style={{ padding: 18 }}>
+            {alert.automation.length === 0 && <div className="empty">No automation event was queued.</div>}
+            {alert.automation.map((delivery) => (
+              <div className="alert-card" key={delivery.id}>
+                <strong>{delivery.status}</strong>
+                <p>{delivery.attemptCount} delivery attempt{delivery.attemptCount === 1 ? '' : 's'}</p>
+                {delivery.lastError && <small>{delivery.lastError}</small>}
+              </div>
+            ))}
+          </div>
+        </section>
+      </div>
 
       <section className="panel chart-panel">
         <div className="panel-heading">
@@ -265,36 +273,6 @@ export function AlertDetailPage() {
       </section>
 
       <div className="two-column">
-        <section className="panel">
-          <div className="panel-heading">
-            <h2>Analyst feedback</h2>
-          </div>
-          <div style={{ padding: 18 }}>
-            <div className="attack-buttons">
-              {FEEDBACK_OPTIONS.map((option) => (
-                <button
-                  key={option}
-                  className="attack"
-                  onClick={() => feedbackMutation.mutate(option)}
-                  disabled={feedbackMutation.isPending}
-                >
-                  {option.replace(/_/g, ' ')}
-                </button>
-              ))}
-            </div>
-            {alert.feedback.length > 0 && (
-              <div style={{ marginTop: 16 }}>
-                {alert.feedback.map((fb) => (
-                  <div key={fb.id} className="alert-card">
-                    <strong>{fb.feedbackType.replace(/_/g, ' ')}</strong>
-                    {fb.reason && <p>{fb.reason}</p>}
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </section>
-
         <section className="panel">
           <div className="panel-heading">
             <h2>Status history</h2>

@@ -37,15 +37,15 @@ export function LoginPage() {
     <main className="login-page">
       <form onSubmit={handleSubmit} className="panel login-card">
         <div className="brand">
-          <div className="brand-mark" aria-hidden="true">S</div>
+          <div className="brand-mark" aria-hidden="true">A</div>
           <div>
-            <strong>SentinelFlow</strong>
-            <small>Security operations</small>
+            <strong>ABP SIEM</strong>
+            <small>Production pilot</small>
           </div>
         </div>
         <div className="login-intro">
           <h1>Welcome back</h1>
-          <p>Sign in to monitor security signals and manage active investigations.</p>
+          <p>Sign in to monitor security signals, sources, detections, and system health.</p>
         </div>
         {error && <div className="error-banner" role="alert">{error}</div>}
         <div className="login-fields">

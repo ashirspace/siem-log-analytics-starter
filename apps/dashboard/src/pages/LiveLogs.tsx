@@ -57,7 +57,7 @@ function eventTime(timestamp: string): { date: string; time: string } {
  */
 export function LiveLogsPage() {
   const [logs, setLogs] = useState<LogEvent[]>([]);
-  const connected = useConnectionStatus();
+  const connectionStatus = useConnectionStatus();
   const [paused, setPaused] = useState(false);
   const [search, setSearch] = useState('');
   const [severity, setSeverity] = useState<'all' | Severity>('all');
@@ -175,7 +175,7 @@ export function LiveLogsPage() {
       <section className="panel">
         <div className="panel-heading">
           <div>
-            <p className="eyebrow">{connected ? 'Connected' : 'Reconnecting…'}</p>
+            <p className="eyebrow">Live connection: {connectionStatus}</p>
             <h2>Event explorer</h2>
           </div>
           <span className="count-pill">{filteredLogs.length}</span>

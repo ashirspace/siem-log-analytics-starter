@@ -7,6 +7,7 @@ COPY package.json package-lock.json ./
 COPY apps/api/package.json apps/api/package.json
 COPY apps/worker/package.json apps/worker/package.json
 COPY apps/dashboard/package.json apps/dashboard/package.json
+COPY apps/retention/package.json apps/retention/package.json
 COPY packages/config/package.json packages/config/package.json
 COPY packages/logger/package.json packages/logger/package.json
 COPY packages/auth/package.json packages/auth/package.json
