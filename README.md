@@ -1,7 +1,7 @@
 # ABP SIEM production pilot
 
-ABP SIEM is a focused, single-server security log analytics pilot. It accepts logs
-with source-specific API keys, buffers them in bounded NATS JetStream streams, parses
+ABP SIEM is a focused security log analytics pilot. It accepts logs
+with source-specific API keys, fans them out through encrypted Amazon SNS/SQS, parses
 and normalizes them, evaluates detection rules, calculates explainable risk, and keeps
 alerts with durable evidence in MySQL 8.4.
 
@@ -14,10 +14,10 @@ by `compose.production.yml`, `.env.production`, and the production runbooks.
 Collectors
     │ HTTPS + per-source API key
     ▼
-TLS gateway ──► API ──► NATS raw stream
+TLS gateway ──► API ──► SNS logs topic
                  │            │
                  │            ▼
-                 │     Worker pipeline
+                 │     SQS pipeline queue → Worker
                  │     parse → normalize → detect → risk
                  │            │
                  ▼            ▼
@@ -31,20 +31,21 @@ TLS gateway ──► API ──► NATS raw stream
 Retention service: hourly partitions → 72-hour hot-event window
 ```
 
-Only the gateway publishes host ports in production. MySQL, NATS, n8n, the API, the
-worker, the dashboard, and retention service communicate on private Docker networks.
-MySQL is the single event store.
+Only the gateway publishes host ports in the Compose deployment. MySQL, n8n, the API,
+worker, dashboard, and retention service communicate on private networks. Production
+AWS messaging uses private VPC endpoints and IAM task roles. MySQL remains the event store.
 
 ## Quick start
 
 Requirements: Linux server, Docker Engine, Docker Compose v2, Git, DNS, and a trusted
-TLS certificate/key.
+TLS certificate/key. Local development additionally uses LocalStack.
 
 ```bash
 git clone --branch Ashir https://github.com/ashirspace/siem-log-analytics-starter.git
 cd siem-log-analytics-starter
 cp .env.production.example .env.production
 ./scripts/siemctl init
+# Provision infra/aws/terraform and copy its broker outputs into .env.production.
 ./scripts/siemctl install
 ./scripts/siemctl start
 ./scripts/siemctl doctor
@@ -81,6 +82,8 @@ backend/packages/         shared auth, broker, parsing, detection, and redaction
 database/                 MySQL schema, seed, and forward-only migrations
 collectors/               application, nginx, Linux, and Windows examples
 infra/gateway/            TLS reverse-proxy configuration
+infra/localstack/         local SNS/SQS initialization
+infra/aws/terraform/      private encrypted AWS infrastructure
 scripts/siemctl           manager operations CLI
 docs/                     architecture, deployment, security, recovery, and runbooks
 ```
@@ -94,6 +97,17 @@ npm test
 npm run build
 ./scripts/release-check.sh
 ```
+
+Local AWS-compatible development:
+
+```bash
+docker compose -f compose.production.yml -f compose.localstack.yml \
+  --env-file .env.production up -d --build
+```
+
+Individual events are capped at 240,000 bytes so the encoded payload and SNS message
+attributes remain below the AWS 256 KiB publish limit. Bulk and NDJSON endpoints keep their
+existing request flow and apply this limit per event.
 
 Run the migration against MySQL 8.4:
 

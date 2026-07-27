@@ -20,9 +20,9 @@ representative ABP Live traffic.
 
 ## Ingestion contract
 
-Send newline-delimited JSON to `/api/ingest/{connectionId}/ndjson` with
+Send newline-delimited JSON to `/api/v1/logs/ndjson` with
 `Content-Type: application/x-ndjson`. Gzip is supported. A response is returned only after every
-accepted record has been acknowledged by JetStream. Malformed JSON lines are durably routed to
+accepted record has been published to SNS. Malformed JSON lines are durably routed to
 dead-letter processing. Requests and individual events have explicit limits so one producer
 cannot exhaust API memory or exceed the broker's message size.
 
@@ -73,11 +73,11 @@ The production pilot is intentionally a single Linux server running
 `compose.production.yml`.
 
 1. Run collectors close to each source with durable filesystem queues.
-2. Expose only the TLS gateway; keep MySQL, NATS, n8n, API, worker, retention, and dashboard
-   containers on private Docker networks.
-3. Keep `NATS_STREAM_REPLICAS=1` and enforce the configured stream age/byte bounds.
+2. Expose only the TLS gateway; keep MySQL, n8n, API, worker, retention, and dashboard
+   services private.
+3. Use encrypted SNS topics, filtered SQS queues, DLQs, IAM roles and private VPC endpoints.
 4. Keep correlation state and the 72-hour event window in MySQL.
-5. Back up and restore-test MySQL, NATS, and n8n volumes. Keep secrets outside source control.
+5. Back up and restore-test MySQL and n8n; validate SQS DLQ redrive. Keep secrets in Secrets Manager.
 6. Measure real ABP Live volume before changing capacity. Multi-host scale is a separate,
    explicitly approved architecture project and is not represented by this pilot.
 
@@ -97,7 +97,7 @@ Production promotion requires all of the following:
 ## Capacity validation
 
 Use sanitized production-shaped NDJSON. Measure accepted events/second, bytes/second, p95/p99
-ingest acknowledgement time, JetStream pending messages, worker processing latency, dead-letter
+ingest acknowledgement time, SQS pending messages, worker processing latency, dead-letter
 ratio, MySQL write/query latency, storage growth, and end-to-end alert latency. Increase load
 through and beyond the documented peak, then repeat during dependency degradation and recovery.
 
@@ -109,6 +109,6 @@ infrastructure with ABP Live's real event-size and burst distribution.
 Legacy unauthenticated routes, synthetic attack generators, report/incident modules, optional
 analytics stores, GeoIP, and external threat-intelligence adapters are absent from the production
 source. Management APIs and Socket.IO require a JWT and are tenant-scoped. A failed
-enrichment/detection/alert write leaves the event unacknowledged for bounded JetStream redelivery;
+enrichment/detection/alert write leaves the event unacknowledged for bounded SQS redelivery;
 completed detections and alert-event links carry idempotency constraints so retries do not create
 duplicate investigations.

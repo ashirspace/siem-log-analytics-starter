@@ -1,7 +1,7 @@
 # n8n automation
 
 Alert creation, evidence, and the outbox row commit in one MySQL transaction. The worker
-publishes the Socket.IO/NATS alert only after commit. n8n availability therefore cannot
+publishes the Socket.IO/SNS alert only after commit. n8n availability therefore cannot
 cause an alert to be lost.
 
 The dispatcher sends:

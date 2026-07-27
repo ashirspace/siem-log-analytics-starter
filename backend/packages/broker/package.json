@@ -11,9 +11,10 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@aws-sdk/client-sns": "^3.1095.0",
+    "@aws-sdk/client-sqs": "^3.1095.0",
     "@siem/config": "0.1.0",
-    "@siem/logger": "0.1.0",
-    "nats": "^2.28.2"
+    "@siem/logger": "0.1.0"
   },
   "devDependencies": {
     "typescript": "^5.8.0",

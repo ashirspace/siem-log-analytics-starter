@@ -51,7 +51,7 @@ function eventTime(timestamp: string): { date: string; time: string } {
 /**
  * Reads the durable MySQL pipeline: the initial load is a real events-table query
  * (GET /api/v2/events), and the authenticated live Socket.IO 'log:new' stream is bridged from the same
- * siem.logs.normalized NATS subject the worker publishes to after parsing/redaction — not a
+ * siem.logs.normalized broker subject the worker publishes to after parsing/redaction — not a
  * separate in-memory path. Log Search shares this page with a text/severity filter rather than
  * a separate route, since both operate on the same live-loaded buffer.
  */
@@ -68,7 +68,9 @@ export function LiveLogsPage() {
     apiV2<LogEvent[]>('/api/v2/events?limit=300').then(setLogs).catch((err: Error) => setError(err.message));
 
     const onLogNew = (event: LogEvent) => {
-      setLogs((current) => (paused ? current : [event, ...current].slice(0, 500)));
+      setLogs((current) =>
+        paused ? current : [event, ...current.filter((item) => item.id !== event.id)].slice(0, 500)
+      );
     };
     socket.on('log:new', onLogNew);
     return () => {

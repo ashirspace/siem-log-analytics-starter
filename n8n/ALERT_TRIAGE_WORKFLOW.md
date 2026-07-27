@@ -1,7 +1,7 @@
 # n8n Workflow 1 — Real-time Alert Triage
 
 This workflow receives **alerts**, not every raw log. Raw log ingestion stays in Fluent Bit,
-the HTTP API, bounded NATS JetStream, and MySQL.
+the HTTP API, encrypted SNS/SQS, and MySQL.
 
 ## Connection
 

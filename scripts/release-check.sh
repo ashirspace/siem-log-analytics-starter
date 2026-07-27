@@ -54,11 +54,9 @@ if [[ -f "${ENV_FILE}" ]]; then
   check "Retention job is healthy" bash -c \
     'id=$("${@}" ps -q retention); [[ -n "$id" && "$(docker inspect --format "{{.State.Health.Status}}" "$id")" == healthy ]]' \
     bash "${COMPOSE[@]}"
-  check "NATS streams have age and byte limits" bash -c '
-    id=$("${@}" ps -q nats)
-    docker exec "$id" wget -qO- "http://127.0.0.1:8222/jsz?streams=true&config=true" |
-      node -e "let s=\"\";process.stdin.on(\"data\",d=>s+=d).on(\"end\",()=>{const j=JSON.parse(s);const r=j.account_details.flatMap(a=>a.stream_detail||[]);if(r.length<3||r.some(x=>x.config.max_age<=0||x.config.max_bytes<=0||x.config.discard!==\"old\"))process.exit(1)})"
-  ' bash "${COMPOSE[@]}"
+  check "AWS broker is healthy" bash -c \
+    'curl --fail --silent --show-error --max-time 10 "$1/health/dependencies" | node -e "let s=\"\";process.stdin.on(\"data\",d=>s+=d).on(\"end\",()=>{if(JSON.parse(s).broker?.status!==\"healthy\")process.exit(1)})"' \
+    bash "${PUBLIC_BASE_URL}"
 
   mysql_scalar() {
     "${COMPOSE[@]}" exec -T -e MYSQL_PWD="${MYSQL_ROOT_PASSWORD}" mysql \

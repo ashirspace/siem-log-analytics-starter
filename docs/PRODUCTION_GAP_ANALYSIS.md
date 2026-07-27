@@ -9,8 +9,8 @@ Branch assessed: `Ashir`
 
 ## Executive summary
 
-The repository is a TypeScript monorepo with an Express API, React dashboard, NATS
-JetStream broker adapter, pipeline worker, Drizzle ORM database package, parser and
+The repository is a TypeScript monorepo with an Express API, React dashboard, AWS
+SNS/SQS broker adapter, pipeline worker, Drizzle ORM database package, parser and
 normalization packages, rule-based detection, Socket.IO, optional n8n delivery, and
 Docker Compose. The `Ashir` branch has already migrated the active ORM code to MySQL,
 but it is not yet the focused ABP production pilot described in the production brief.
@@ -24,10 +24,10 @@ authentication, delivery, and operations edges around it.
 ## Current architecture (source of truth)
 
 1. `backend/api/src/index.ts` exposes authentication and v2 management routes, accepts
-   JSON/NDJSON ingestion, publishes raw messages to JetStream, bridges worker events to
+   JSON/NDJSON ingestion, publishes raw messages to SNS, bridges worker events to
    Socket.IO, and calls n8n directly.
-2. `backend/packages/broker/src/nats-broker.ts` creates or reconciles JetStream streams and uses
-   durable, explicit-ack consumers with retry.
+2. `backend/packages/broker/src/aws-broker.ts` publishes with SNS attributes and long-polls
+   durable SQS queues with success-only deletion, visibility retry and DLQ redrive.
 3. `backend/worker/src/pipeline/consumer.ts` parses, normalizes, redacts, archives, stores,
    enriches, detects, and publishes events and alerts.
 4. `database` uses Drizzle's MySQL dialect and `mysql2`. The active table is
@@ -38,8 +38,8 @@ authentication, delivery, and operations edges around it.
 6. `frontend` is a React/Vite SPA. It has JWT-protected API clients and an
    authenticated Socket.IO client, but production navigation includes incidents,
    reports, feedback, audit, settings, and a website-specific connector.
-7. `docker-compose.yml` is a development/profile stack. It exposes MySQL, NATS,
-   NATS monitoring, API, dashboard, n8n, and optional services directly.
+7. Local development uses `compose.localstack.yml`; the production Compose file publishes
+   only the TLS gateway.
 
 ## Working features to preserve
 
@@ -51,8 +51,8 @@ authentication, delivery, and operations edges around it.
   tests.
 - Detection includes pattern, threshold, enrichment, correlation, and Sigma adapters,
   plus risk-score unit tests.
-- JetStream publishing waits for the server acknowledgement before API acceptance.
-- Durable consumers use explicit acknowledgement, bounded retries, and concurrency.
+- SNS publishing waits for the service acknowledgement before API acceptance.
+- Durable SQS consumers use success-only deletion, bounded retries, DLQs, and concurrency.
 - JWT login, refresh tokens, role/permission middleware, and account/login throttling
   exist.
 - Socket.IO validates the dashboard JWT and joins a tenant-specific room.
@@ -110,7 +110,7 @@ architecture and must not be treated as authoritative.
 - Filesystem raw archives grow independently from MySQL.
 - Dead-letter events, delivered webhook history, and operational history have no cleanup
   policy.
-- NATS has one broad limit; development defaults permit unlimited bytes.
+- AWS queue retention, visibility, encryption and redrive are infrastructure-managed.
 - Reports and optional analytics/archival components add duplicate copies when enabled.
 
 ## Legacy or unused components

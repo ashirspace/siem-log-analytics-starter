@@ -16,8 +16,8 @@ Content-Type: application/json
 X-API-Key: abp_siem_<prefix>_<secret>
 ```
 
-Bulk clients use `/api/v1/logs/bulk`. A `202` response means JetStream confirmed durable
-storage. Retry 429 and 5xx responses with capped exponential backoff. Do not retry 400,
+Bulk clients use `/api/v1/logs/bulk`. A `202` response means SNS accepted the event for
+filtered SQS delivery. Retry 429 and 5xx responses with capped exponential backoff. Do not retry 400,
 401, 403, 413, or 415 until the request/configuration is corrected.
 
 Collector templates are under `collectors/`. They enable TLS verification, persistent

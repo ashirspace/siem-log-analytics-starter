@@ -7,7 +7,7 @@
 | Ingestion 429 | Source rate limit, collector burst | Reduce batch rate or raise the source limit |
 | Ingestion 413 | Body/batch size | Split batches below configured limits |
 | Source disconnected | Fluent Bit service, TLS/DNS, local buffer | Correct collector config, then send a test |
-| API not ready | `/health/dependencies` | Recover MySQL then NATS |
+| API not ready | `/health/dependencies` | Recover MySQL, then verify SNS/SQS IAM and endpoints |
 | Worker unhealthy | Worker logs and dependency health | `siemctl reconnect` |
 | n8n retry/failed | Webhook active and secret equal | Fix workflow; pending rows retry automatically |
 | Retention failed | `siemctl retention dry-run` | Correct partition/disk issue, then run |

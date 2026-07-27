@@ -89,5 +89,5 @@ negative, and several boundary cases) with no database dependency —
 `backend/packages/detection-engine/src/__tests__/pattern-rules.test.ts` and `enrichment-rules.test.ts`.
 
 Threshold and correlation rules query MySQL directly. Unit tests cover their shared helpers;
-`scripts/replay-regression.ts` provides the live MySQL/NATS end-to-end regression path for
+`scripts/replay-regression.ts` provides the live MySQL/SNS-SQS end-to-end regression path for
 posting detection fixtures and confirming the resulting alerts.

@@ -42,7 +42,6 @@ cmd_init() {
   load_env
   [[ -n "${MYSQL_PASSWORD:-}" ]] || set_env MYSQL_PASSWORD "$(generate_secret 18)"
   [[ -n "${MYSQL_ROOT_PASSWORD:-}" ]] || set_env MYSQL_ROOT_PASSWORD "$(generate_secret 24)"
-  [[ -n "${NATS_PASSWORD:-}" ]] || set_env NATS_PASSWORD "$(generate_secret 24)"
   [[ -n "${JWT_ACCESS_SECRET:-}" ]] || set_env JWT_ACCESS_SECRET "$(generate_secret 32)"
   [[ -n "${JWT_REFRESH_SECRET:-}" ]] || set_env JWT_REFRESH_SECRET "$(generate_secret 32)"
   [[ -n "${API_KEY_HASH_SECRET:-}" ]] || set_env API_KEY_HASH_SECRET "$(generate_secret 32)"
@@ -58,7 +57,7 @@ cmd_init() {
 validate_config() {
   load_env
   local failed=0
-  for key in PUBLIC_BASE_URL FRONTEND_ORIGIN MYSQL_DATABASE MYSQL_USER MYSQL_PASSWORD MYSQL_ROOT_PASSWORD DATABASE_URL NATS_USER NATS_PASSWORD JWT_ACCESS_SECRET JWT_REFRESH_SECRET API_KEY_HASH_SECRET N8N_ENCRYPTION_KEY N8N_WEBHOOK_SECRET SEED_ADMIN_EMAIL SEED_ADMIN_PASSWORD TLS_CERT_PATH TLS_KEY_PATH; do
+  for key in PUBLIC_BASE_URL FRONTEND_ORIGIN MYSQL_DATABASE MYSQL_USER MYSQL_PASSWORD MYSQL_ROOT_PASSWORD DATABASE_URL AWS_REGION AWS_SNS_LOGS_TOPIC_ARN AWS_SNS_EVENTS_TOPIC_ARN AWS_SQS_PIPELINE_QUEUE_URL AWS_SQS_API_LIVE_LOG_QUEUE_URL AWS_SQS_API_LIVE_ALERT_QUEUE_URL AWS_SECRETS_MANAGER_SECRET_ID AWS_KMS_KEY_ARN JWT_ACCESS_SECRET JWT_REFRESH_SECRET API_KEY_HASH_SECRET N8N_ENCRYPTION_KEY N8N_WEBHOOK_SECRET SEED_ADMIN_EMAIL SEED_ADMIN_PASSWORD TLS_CERT_PATH TLS_KEY_PATH; do
     [[ -n "${!key:-}" && "${!key}" != *"<password>"* ]] || { printf 'Missing or placeholder: %s\n' "$key" >&2; failed=1; }
   done
   [[ -f "${TLS_CERT_PATH:-/nonexistent}" ]] || { printf 'TLS certificate not found: %s\n' "${TLS_CERT_PATH:-unset}" >&2; failed=1; }
@@ -121,8 +120,6 @@ cmd_reconnect() {
   need docker
   "${COMPOSE[@]}" up -d mysql
   wait_healthy mysql
-  "${COMPOSE[@]}" up -d nats
-  wait_healthy nats
   "${COMPOSE[@]}" up -d --force-recreate worker api
   wait_healthy worker
   wait_healthy api

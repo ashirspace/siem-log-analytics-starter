@@ -63,7 +63,7 @@ export const ingestBatchSize = new Histogram({
 
 export const ingestPublishDuration = new Histogram({
   name: 'siem_api_ingest_publish_duration_seconds',
-  help: 'Time spent durably publishing an ingestion request to JetStream',
+  help: 'Time spent durably publishing an ingestion request to the broker',
   labelNames: ['transport'] as const,
   buckets: [0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 15, 30, 60],
   registers: [registry]

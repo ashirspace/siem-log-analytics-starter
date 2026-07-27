@@ -104,7 +104,7 @@ const legacyAlertStatus = (status: string): Alert['status'] => {
 
 /**
  * row.createdAt/updatedAt come back as real Date objects when read from Drizzle, but as plain
- * ISO strings when this same mapper is applied to a JSON-decoded NATS message (the live
+ * ISO strings when this same mapper is applied to a JSON-decoded broker message (the live
  * alerts.created feed) — new Date(x) accepts either, so both call sites can share one mapper.
  */
 function toIso(value: Date | string): string {

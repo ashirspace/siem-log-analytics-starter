@@ -123,7 +123,7 @@ export function createPipelineHandler(deps: PipelineDeps): MessageHandler {
     };
 
     // The dedup claim and event insert share one transaction. If the event insert fails, the
-    // claim rolls back so JetStream redelivery can try again instead of losing the event.
+    // claim rolls back so SQS redelivery can try again instead of losing the event.
     try {
       await db.transaction(async (tx) => {
         await tx.insert(schema.eventDedup).values({
@@ -190,7 +190,7 @@ export function createPipelineHandler(deps: PipelineDeps): MessageHandler {
 
     // MySQL does not return inserted rows. Reload by the unique tenant/fingerprint pair.
     // Detection completion is persisted separately from storage so a transient enrichment,
-    // rule-engine, alert-write, or broker failure causes NATS redelivery instead of an acked
+    // rule-engine, alert-write, or broker failure causes SQS redelivery instead of an acknowledged
     // event that was never investigated.
     const [storedEvent] = await db
       .select()

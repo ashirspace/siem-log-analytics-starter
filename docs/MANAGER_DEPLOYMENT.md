@@ -7,6 +7,7 @@
 - Internal DNS for the SIEM hostname.
 - A company-issued TLS certificate and key whose SAN matches the hostname.
 - Outbound access only where required to obtain container images.
+- Provisioned SNS/SQS resources and IAM roles from `infra/aws/terraform`.
 
 ## Install
 
@@ -22,14 +23,15 @@ sudo ./scripts/siemctl start
 sudo ./scripts/siemctl test
 ```
 
-`init` fills missing secrets without printing them. Set the hostname, TLS paths,
-bootstrap administrator email/password, and verify the n8n URL before `install`.
+`init` fills local application secrets without printing them. Populate the Terraform-created
+Secrets Manager secret, set the broker outputs, hostname and TLS paths, configure the bootstrap
+administrator, and verify the n8n URL before `install`.
 `install` checks Linux, Docker, Compose, disk, ports, secrets, TLS files, and Compose
 syntax. `start` builds the images, migrates MySQL, seeds the administrator, and waits for
 service health.
 
 Expected result: `status` shows containers healthy and `/health/dependencies` reports
-healthy MySQL and NATS. A worker may show `waiting` until the first event arrives.
+healthy MySQL and AWS SNS/SQS. A worker may show `waiting` until the first event arrives.
 
 HTTP-only operation is acceptable only for an isolated lab. It requires a separate
 gateway configuration and must not be used for company logs because source keys and JWTs

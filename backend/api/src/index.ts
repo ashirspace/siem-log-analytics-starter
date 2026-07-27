@@ -6,7 +6,7 @@ import { StringDecoder } from 'node:string_decoder';
 import { createGunzip } from 'node:zlib';
 import { loadConfig } from '@siem/config';
 import { createLogger } from '@siem/logger';
-import { NatsBroker, subjects } from '@siem/broker';
+import { AwsBroker, subjects } from '@siem/broker';
 import { getDb, schema } from '@siem/database';
 import { and, eq, sql } from 'drizzle-orm';
 import cors from 'cors';
@@ -53,21 +53,21 @@ const server = http.createServer(app);
 const io = new Server(server, { cors: { origin: allowedOrigins } });
 
 const db = getDb();
-const broker = new NatsBroker({
-  url: config.NATS_URL,
-  user: config.NATS_USER,
-  password: config.NATS_PASSWORD,
+const broker = new AwsBroker({
+  region: config.AWS_REGION,
+  endpoint: config.AWS_ENDPOINT_URL,
+  logsTopicArn: config.AWS_SNS_LOGS_TOPIC_ARN,
+  eventsTopicArn: config.AWS_SNS_EVENTS_TOPIC_ARN,
+  pipelineQueueUrl: config.AWS_SQS_PIPELINE_QUEUE_URL,
+  apiLiveLogQueueUrl: config.AWS_SQS_API_LIVE_LOG_QUEUE_URL,
+  apiLiveAlertQueueUrl: config.AWS_SQS_API_LIVE_ALERT_QUEUE_URL,
+  subjectPrefix: config.BROKER_SUBJECT_PREFIX,
   logger,
-  reconnectTimeWaitMs: config.NATS_RECONNECT_WAIT_MS,
-  maxReconnectAttempts: config.NATS_MAX_RECONNECT_ATTEMPTS,
-  duplicateWindowMs: config.NATS_DUPLICATE_WINDOW_MS,
-  streamReplicas: config.NATS_STREAM_REPLICAS,
-  streamMaxAgeSeconds: config.NATS_STREAM_MAX_AGE_SECONDS,
-  streamMaxBytes: config.NATS_STREAM_MAX_BYTES,
-  maxBackoffMs: config.NATS_MAX_BACKOFF_MS,
-  maxAckPending: config.NATS_CONSUMER_MAX_ACK_PENDING
+  visibilityTimeoutSeconds: config.AWS_SQS_VISIBILITY_TIMEOUT_SECONDS,
+  waitTimeSeconds: config.AWS_SQS_WAIT_TIME_SECONDS,
+  duplicateWindowMs: config.BROKER_DUPLICATE_WINDOW_MS
 });
-const subjectNames = subjects(config.NATS_STREAM_PREFIX);
+const subjectNames = subjects(config.BROKER_SUBJECT_PREFIX);
 
 if (config.TRUST_PROXY_HOPS > 0) app.set('trust proxy', config.TRUST_PROXY_HOPS);
 app.disable('x-powered-by');
@@ -100,7 +100,7 @@ registerAuthRoutes(app, {
   rateLimitWindowMs: config.AUTH_RATE_LIMIT_WINDOW_MS,
   rateLimitMax: config.AUTH_RATE_LIMIT_MAX
 });
-registerAlertRoutes(app, { db, io, broker, streamPrefix: config.NATS_STREAM_PREFIX, accessSecret: config.JWT_ACCESS_SECRET });
+registerAlertRoutes(app, { db, io, broker, streamPrefix: config.BROKER_SUBJECT_PREFIX, accessSecret: config.JWT_ACCESS_SECRET });
 registerOverviewRoutes(app, { db, accessSecret: config.JWT_ACCESS_SECRET });
 registerRuleRoutes(app, { db, accessSecret: config.JWT_ACCESS_SECRET });
 registerSourceRoutes(app, {
@@ -498,16 +498,12 @@ app.use((error: unknown, _req: express.Request, res: express.Response, _next: ex
 
 /**
  * Bridges the durable pipeline to the dashboard's live Socket.IO stream (Live Logs, and the
- * legacy 'alert:new' event) without replaying the stream's entire history on every API restart
- * — deliverPolicy: 'new' starts each of these durable consumers from the moment of creation, not
- * from the beginning of the stream (see backend/packages/broker's DurableConsumeOptions). This also
- * forwards every real alert to n8n, which previously only happened for alerts created through
- * the now-removed in-memory demo path — real pipeline alerts never reached the n8n webhook
- * before this fix.
+ * legacy 'alert:new' event). Dedicated SQS queues isolate live-log and live-alert delivery from
+ * the pipeline queue. This also forwards every real alert to n8n through the durable outbox.
  */
 async function subscribeLiveFeeds(): Promise<void> {
   await broker.subscribeDurable(
-    `${config.NATS_STREAM_PREFIX}_normalized`,
+    `${config.BROKER_SUBJECT_PREFIX}_normalized`,
     `api-live-log-feed-${liveFeedInstanceId}`,
     subjectNames.logsNormalized,
     async (data) => {
@@ -519,7 +515,7 @@ async function subscribeLiveFeeds(): Promise<void> {
   );
 
   await broker.subscribeDurable(
-    `${config.NATS_STREAM_PREFIX}_events`,
+    `${config.BROKER_SUBJECT_PREFIX}_events`,
     `api-live-alert-feed-${liveFeedInstanceId}`,
     subjectNames.alertsCreated,
     async (data) => {
@@ -538,35 +534,13 @@ async function connectBrokerWithRetry(): Promise<void> {
     attempt += 1;
     try {
       await broker.connect();
-      await broker.ensureStream(`${config.NATS_STREAM_PREFIX}_raw`, [subjectNames.logsRaw], {
-        maxAgeSeconds: config.NATS_RAW_MAX_AGE_HOURS * 3600,
-        maxBytes: config.NATS_RAW_MAX_BYTES
-      });
-      await broker.ensureStream(`${config.NATS_STREAM_PREFIX}_normalized`, [
-        subjectNames.logsNormalized,
-        subjectNames.logsEnriched,
-        subjectNames.logsDeadLetter
-      ], {
-        maxAgeSeconds: config.NATS_NORMALIZED_MAX_AGE_HOURS * 3600,
-        maxBytes: config.NATS_EVENT_MAX_BYTES
-      });
-      await broker.ensureStream(`${config.NATS_STREAM_PREFIX}_events`, [
-        subjectNames.alertsCreated,
-        subjectNames.alertsUpdated,
-        subjectNames.incidentsCreated,
-        subjectNames.incidentsUpdated,
-        subjectNames.auditEvents,
-        subjectNames.reportsRequested,
-        subjectNames.reportsCompleted,
-        subjectNames.sourcesHealth
-      ], {
-        maxAgeSeconds: config.NATS_ALERT_MAX_AGE_DAYS * 86400,
-        maxBytes: config.NATS_EVENT_MAX_BYTES
-      });
       return;
     } catch (error) {
-      const delayMs = Math.min(1000 * 2 ** Math.min(attempt - 1, 5), 30_000);
-      logger.warn({ err: error, attempt, delayMs }, 'NATS connection attempt failed, retrying');
+      const delayMs = Math.min(
+        config.BROKER_CONNECT_RETRY_MS * 2 ** Math.min(attempt - 1, 5),
+        config.BROKER_MAX_BACKOFF_MS
+      );
+      logger.warn({ err: error, attempt, delayMs }, 'AWS broker connection attempt failed, retrying');
       await new Promise((resolve) => setTimeout(resolve, delayMs));
     }
   }

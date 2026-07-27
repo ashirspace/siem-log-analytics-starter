@@ -15,6 +15,9 @@ describe('loadConfig', () => {
     const config = loadConfig(requiredConfig);
     expect(config.EVENT_RETENTION_HOURS).toBe(72);
     expect(config.N8N_ENABLED).toBe(false);
+    expect(config.BROKER_PROVIDER).toBe('aws');
+    expect(config.AWS_REGION).toBe('ap-south-1');
+    expect(config.INGEST_MAX_EVENT_BYTES).toBe(240_000);
   });
 
   it('rejects an invalid enum value with a readable error', () => {

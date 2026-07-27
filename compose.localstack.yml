@@ -1,0 +1,69 @@
+x-local-aws-env: &local-aws-env
+  NODE_ENV: development
+  AWS_REGION: ap-south-1
+  AWS_DEFAULT_REGION: ap-south-1
+  AWS_ENDPOINT_URL: http://localstack:4566
+  AWS_ACCESS_KEY_ID: test
+  AWS_SECRET_ACCESS_KEY: test
+  AWS_EC2_METADATA_DISABLED: "true"
+  AWS_SNS_LOGS_TOPIC_ARN: arn:aws:sns:ap-south-1:000000000000:sentinelflow-logs
+  AWS_SNS_EVENTS_TOPIC_ARN: arn:aws:sns:ap-south-1:000000000000:sentinelflow-events
+  AWS_SQS_PIPELINE_QUEUE_URL: http://localstack:4566/000000000000/sentinelflow-pipeline
+  AWS_SQS_API_LIVE_LOG_QUEUE_URL: http://localstack:4566/000000000000/sentinelflow-api-live-logs
+  AWS_SQS_API_LIVE_ALERT_QUEUE_URL: http://localstack:4566/000000000000/sentinelflow-api-live-alerts
+
+services:
+  localstack:
+    image: localstack/localstack:4.14.0
+    environment:
+      SERVICES: sns,sqs
+      AWS_DEFAULT_REGION: ap-south-1
+      BROKER_SUBJECT_PREFIX: ${BROKER_SUBJECT_PREFIX:-siem}
+      BROKER_CONSUMER_MAX_DELIVER: ${BROKER_CONSUMER_MAX_DELIVER:-5}
+      PERSISTENCE: "1"
+      SQS_ENDPOINT_STRATEGY: path
+    volumes:
+      - localstack_data:/var/lib/localstack
+      - ./infra/localstack/init-aws.sh:/etc/localstack/init/ready.d/10-sentinelflow.sh:ro
+    ports:
+      - "127.0.0.1:4566:4566"
+    networks: [broker]
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "curl -fsS http://localhost:4566/_localstack/health | grep -q '\"sns\": \"running\"' && curl -fsS http://localhost:4566/_localstack/health | grep -q '\"sqs\": \"running\"'"
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  migrate:
+    environment:
+      <<: *local-aws-env
+
+  seed:
+    environment:
+      <<: *local-aws-env
+
+  api:
+    environment:
+      <<: *local-aws-env
+    depends_on:
+      localstack:
+        condition: service_healthy
+
+  worker:
+    environment:
+      <<: *local-aws-env
+    depends_on:
+      localstack:
+        condition: service_healthy
+
+  retention:
+    environment:
+      <<: *local-aws-env
+
+volumes:
+  localstack_data:

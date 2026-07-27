@@ -1,4 +1,8 @@
 node_modules/
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
 dist/
 build/
 .env

@@ -5,7 +5,7 @@ import { ErrorState, LoadingState } from '../components/StateViews';
 interface DependencyHealth {
   status: string;
   mysql: { status: string; latencyMs: number };
-  nats: { status: string; pendingMessages: number | null };
+  broker: { status: string; pendingMessages: number | null };
   worker: { status: string; lastProcessedAt: string | null };
   n8n: { status: string; lastDeliveredAt: string | null; pending: number; failed: number };
   retention: { status: string; lastSuccessfulRun: string | null; lastError: string | null };
@@ -16,8 +16,8 @@ interface DependencyHealth {
 
 const recovery: Record<string, string> = {
   mysql: 'Run ./scripts/siemctl reconnect. If MySQL remains unhealthy, check disk space and `siemctl logs mysql`.',
-  nats: 'Run ./scripts/siemctl reconnect. NATS data is preserved; do not delete its volume.',
-  worker: 'Check `./scripts/siemctl logs worker`, then restart the worker after MySQL and NATS are healthy.',
+  broker: 'Check SNS/SQS access, queue policies, IAM role permissions, and the configured AWS endpoints.',
+  worker: 'Check `./scripts/siemctl logs worker`, then restart it after MySQL and SNS/SQS are healthy.',
   n8n: 'Confirm the webhook is active and its secret matches, then inspect pending outbox rows.',
   retention: 'Run `./scripts/siemctl retention dry-run`, correct the reported partition error, then run retention.',
   disk: 'Free space or extend the server disk before restarting ingestion.'
@@ -41,7 +41,7 @@ export function SystemHealthPage() {
 
   const services = [
     { name: 'MySQL', key: 'mysql', status: data.mysql.status, detail: `${data.mysql.latencyMs} ms` },
-    { name: 'NATS JetStream', key: 'nats', status: data.nats.status, detail: data.nats.pendingMessages ?? 'backlog unavailable' },
+    { name: 'AWS SNS/SQS', key: 'broker', status: data.broker.status, detail: data.broker.pendingMessages ?? 'backlog unavailable' },
     { name: 'Pipeline worker', key: 'worker', status: data.worker.status, detail: data.worker.lastProcessedAt ? `Last event ${new Date(data.worker.lastProcessedAt).toLocaleString()}` : 'Waiting for first event' },
     { name: 'n8n automation', key: 'n8n', status: data.n8n.status, detail: `${data.n8n.pending} pending · ${data.n8n.failed} failed` },
     { name: '72-hour retention', key: 'retention', status: data.retention.status, detail: data.retention.lastSuccessfulRun ? new Date(data.retention.lastSuccessfulRun).toLocaleString() : 'No successful run yet' },

@@ -11,5 +11,5 @@ read -rsp "Source API key: " SIEM_API_KEY && export SIEM_API_KEY
 ```
 
 Applications should POST an object or use `/api/v1/logs/bulk` for batches. Retry HTTP
-429 and 5xx responses with exponential backoff. A `202` means JetStream durably accepted
+429 and 5xx responses with exponential backoff. A `202` means SNS accepted
 the event.

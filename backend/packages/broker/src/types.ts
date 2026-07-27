@@ -1,5 +1,5 @@
 export interface PublishOptions {
-  /** Sets the Nats-Msg-Id header so JetStream can deduplicate retried publishes. */
+  /** Stable event identity used by consumers to avoid reprocessing a completed delivery. */
   msgId?: string;
 }
 
@@ -11,7 +11,7 @@ export interface StreamLimits {
 export interface DurableConsumeOptions {
   /** Number of messages this process may handle concurrently. */
   concurrency?: number;
-  /** Bounded retry count before a message is routed to the dead-letter subject. */
+  /** Bounded retry count configured on the queue's SQS redrive policy. */
   maxDeliver?: number;
   /** Base delay for exponential backoff between redelivery attempts, in milliseconds. */
   backoffBaseMs?: number;
@@ -19,23 +19,17 @@ export interface DurableConsumeOptions {
   maxBackoffMs?: number;
   /** Flow-control cap for outstanding, unacknowledged deliveries. */
   maxAckPending?: number;
-  /** Delete an idle consumer after this period; useful for per-instance live-tail consumers. */
+  /** Retained for provider compatibility; SQS queues are lifecycle-managed by infrastructure. */
   inactiveThresholdMs?: number;
-  /**
-   * Only applies the first time this durable consumer is created — NATS fixes a consumer's
-   * starting position at creation time. 'all' (the default) replays every retained message on
-   * the stream, correct for a processing consumer that must not miss anything. 'new' starts
-   * from the moment of subscription, for a live-tail consumer (e.g. pushing to a dashboard over
-   * WebSocket) that must not replay a stream's entire history on every process restart.
-   */
+  /** Retained for provider compatibility; queue retention is configured outside the process. */
   deliverPolicy?: 'all' | 'new';
 }
 
 export type MessageHandler = (data: unknown, meta: { subject: string; deliveryCount: number }) => Promise<void>;
 
 /**
- * Broker abstraction that keeps NATS JetStream details out of parser, normalization, and
- * detection code.
+ * Broker abstraction that keeps SNS/SQS details out of parser, normalization, and detection
+ * code.
  */
 export interface BrokerProvider {
   connect(): Promise<void>;

@@ -13,7 +13,7 @@ export interface FingerprintInput {
 /**
  * Deterministic identity for an event: the same underlying log line, ingested twice (e.g. a
  * retried publish after a network blip), produces the same fingerprint. Used both as the
- * NATS `Nats-Msg-Id` (dedup at the broker) and the MySQL `events.fingerprint` index (dedup
+ * SNS message attributes (dedup at the consumer) and the MySQL `events.fingerprint` index (dedup
  * at the storage layer), per spec §8/§11 ("deterministic event fingerprints").
  */
 export function computeFingerprint(input: FingerprintInput): string {

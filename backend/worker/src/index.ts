@@ -3,7 +3,7 @@ import http from 'node:http';
 import { createHash } from 'node:crypto';
 import { loadConfig } from '@siem/config';
 import { createLogger } from '@siem/logger';
-import { NatsBroker, subjects } from '@siem/broker';
+import { AwsBroker, subjects } from '@siem/broker';
 import { getDb, schema } from '@siem/database';
 import {
   AssetEnrichmentProvider,
@@ -33,21 +33,21 @@ const config = loadConfig();
 const logger = createLogger({ service: 'siem-worker' });
 
 const db = getDb();
-const broker = new NatsBroker({
-  url: config.NATS_URL,
-  user: config.NATS_USER,
-  password: config.NATS_PASSWORD,
+const broker = new AwsBroker({
+  region: config.AWS_REGION,
+  endpoint: config.AWS_ENDPOINT_URL,
+  logsTopicArn: config.AWS_SNS_LOGS_TOPIC_ARN,
+  eventsTopicArn: config.AWS_SNS_EVENTS_TOPIC_ARN,
+  pipelineQueueUrl: config.AWS_SQS_PIPELINE_QUEUE_URL,
+  apiLiveLogQueueUrl: config.AWS_SQS_API_LIVE_LOG_QUEUE_URL,
+  apiLiveAlertQueueUrl: config.AWS_SQS_API_LIVE_ALERT_QUEUE_URL,
+  subjectPrefix: config.BROKER_SUBJECT_PREFIX,
   logger,
-  reconnectTimeWaitMs: config.NATS_RECONNECT_WAIT_MS,
-  maxReconnectAttempts: config.NATS_MAX_RECONNECT_ATTEMPTS,
-  duplicateWindowMs: config.NATS_DUPLICATE_WINDOW_MS,
-  streamReplicas: config.NATS_STREAM_REPLICAS,
-  streamMaxAgeSeconds: config.NATS_STREAM_MAX_AGE_SECONDS,
-  streamMaxBytes: config.NATS_STREAM_MAX_BYTES,
-  maxBackoffMs: config.NATS_MAX_BACKOFF_MS,
-  maxAckPending: config.NATS_CONSUMER_MAX_ACK_PENDING
+  visibilityTimeoutSeconds: config.AWS_SQS_VISIBILITY_TIMEOUT_SECONDS,
+  waitTimeSeconds: config.AWS_SQS_WAIT_TIME_SECONDS,
+  duplicateWindowMs: config.BROKER_DUPLICATE_WINDOW_MS
 });
-const subjectNames = subjects(config.NATS_STREAM_PREFIX);
+const subjectNames = subjects(config.BROKER_SUBJECT_PREFIX);
 
 let ready = false;
 let lastProcessedAt: Date | null = null;
@@ -60,8 +60,11 @@ async function connectWithRetry(): Promise<void> {
       await broker.connect();
       return;
     } catch (error) {
-      const delayMs = Math.min(1000 * 2 ** Math.min(attempt - 1, 5), 30_000);
-      logger.warn({ err: error, attempt, delayMs }, 'NATS connection attempt failed, retrying');
+      const delayMs = Math.min(
+        config.BROKER_CONNECT_RETRY_MS * 2 ** Math.min(attempt - 1, 5),
+        config.BROKER_MAX_BACKOFF_MS
+      );
+      logger.warn({ err: error, attempt, delayMs }, 'AWS broker connection attempt failed, retrying');
       await new Promise((resolve) => setTimeout(resolve, delayMs));
     }
   }
@@ -71,33 +74,7 @@ async function main(): Promise<void> {
   logger.info('Starting SIEM pipeline worker');
   await connectWithRetry();
   await db.execute(sql`select 1`);
-  logger.info({ subjects: subjectNames }, 'Worker connected to MySQL and NATS JetStream');
-
-  await broker.ensureStream(`${config.NATS_STREAM_PREFIX}_raw`, [subjectNames.logsRaw], {
-    maxAgeSeconds: config.NATS_RAW_MAX_AGE_HOURS * 3600,
-    maxBytes: config.NATS_RAW_MAX_BYTES
-  });
-  await broker.ensureStream(`${config.NATS_STREAM_PREFIX}_normalized`, [
-    subjectNames.logsNormalized,
-    subjectNames.logsEnriched,
-    subjectNames.logsDeadLetter
-  ], {
-    maxAgeSeconds: config.NATS_NORMALIZED_MAX_AGE_HOURS * 3600,
-    maxBytes: config.NATS_EVENT_MAX_BYTES
-  });
-  await broker.ensureStream(`${config.NATS_STREAM_PREFIX}_events`, [
-    subjectNames.alertsCreated,
-    subjectNames.alertsUpdated,
-    subjectNames.incidentsCreated,
-    subjectNames.incidentsUpdated,
-    subjectNames.auditEvents,
-    subjectNames.reportsRequested,
-    subjectNames.reportsCompleted,
-    subjectNames.sourcesHealth
-  ], {
-    maxAgeSeconds: config.NATS_ALERT_MAX_AGE_DAYS * 86400,
-    maxBytes: config.NATS_EVENT_MAX_BYTES
-  });
+  logger.info({ subjects: subjectNames }, 'Worker connected to MySQL and AWS SNS/SQS');
 
   const sigmaRules = loadSigmaDirectory(config.SIGMA_RULES_PATH);
   const sigmaAsRules = sigmaRules.map(sigmaRuleToRule);
@@ -149,7 +126,7 @@ async function main(): Promise<void> {
   const detectStoredEvent = createEnrichAndDetectHandler({
     db,
     broker,
-    streamPrefix: config.NATS_STREAM_PREFIX,
+    streamPrefix: config.BROKER_SUBJECT_PREFIX,
     logger,
     correlation,
     assets,
@@ -165,17 +142,16 @@ async function main(): Promise<void> {
 
   const handler = createPipelineHandler({
     broker,
-    streamPrefix: config.NATS_STREAM_PREFIX,
+    streamPrefix: config.BROKER_SUBJECT_PREFIX,
     logger,
     onEventStored,
     eventRetentionHours: config.EVENT_RETENTION_HOURS,
     deadLetterRetentionDays: config.DEAD_LETTER_RETENTION_DAYS
   });
-  await broker.subscribeDurable(`${config.NATS_STREAM_PREFIX}_raw`, 'pipeline-worker', subjectNames.logsRaw, handler, {
-    maxDeliver: config.NATS_CONSUMER_MAX_DELIVER,
-    backoffBaseMs: config.NATS_CONSUMER_BACKOFF_MS,
-    maxBackoffMs: config.NATS_MAX_BACKOFF_MS,
-    maxAckPending: config.NATS_CONSUMER_MAX_ACK_PENDING,
+  await broker.subscribeDurable(`${config.BROKER_SUBJECT_PREFIX}_raw`, 'pipeline-worker', subjectNames.logsRaw, handler, {
+    maxDeliver: config.BROKER_CONSUMER_MAX_DELIVER,
+    backoffBaseMs: config.BROKER_CONSUMER_BACKOFF_MS,
+    maxBackoffMs: config.BROKER_MAX_BACKOFF_MS,
     concurrency: config.WORKER_CONCURRENCY
   });
   logger.info('Pipeline consumer subscribed to siem.logs.raw');

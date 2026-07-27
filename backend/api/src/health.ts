@@ -20,9 +20,9 @@ async function dependencySnapshot(deps: HealthDeps) {
     mysqlStatus = 'failed';
   }
   const mysqlLatencyMs = Math.round(performance.now() - mysqlStarted);
-  const natsHealthy = await deps.broker.isHealthy();
+  const brokerHealthy = await deps.broker.isHealthy();
 
-  const [lastProcessed, lastDelivery, lastRetention, outboxRows, dlqRows, natsBacklog] = await Promise.all([
+  const [lastProcessed, lastDelivery, lastRetention, outboxRows, dlqRows, brokerBacklog] = await Promise.all([
     deps.db
       .select({ processedAt: schema.events.detectionCompletedAt })
       .from(schema.events)
@@ -58,12 +58,12 @@ async function dependencySnapshot(deps: HealthDeps) {
     .reduce((sum, row) => sum + Number(row.value), 0);
   const failedOutbox = outboxRows.find((row) => row.status === 'failed')?.value ?? 0;
   const retention = lastRetention[0];
-  const status = mysqlStatus === 'healthy' && natsHealthy && retention?.status !== 'failed' ? 'healthy' : 'degraded';
+  const status = mysqlStatus === 'healthy' && brokerHealthy && retention?.status !== 'failed' ? 'healthy' : 'degraded';
 
   return {
     status,
     mysql: { status: mysqlStatus, latencyMs: mysqlLatencyMs },
-    nats: { status: natsHealthy ? 'healthy' : 'failed', pendingMessages: natsBacklog },
+    broker: { status: brokerHealthy ? 'healthy' : 'failed', pendingMessages: brokerBacklog },
     worker: {
       status: lastProcessed[0]?.processedAt ? 'healthy' : 'waiting',
       lastProcessedAt: lastProcessed[0]?.processedAt ?? null
@@ -94,7 +94,7 @@ export function registerHealthRoutes(app: express.Express, deps: HealthDeps): vo
 
   const ready = async (_req: express.Request, res: express.Response) => {
     const snapshot = await dependencySnapshot(deps);
-    const isReady = snapshot.mysql.status === 'healthy' && snapshot.nats.status === 'healthy';
+    const isReady = snapshot.mysql.status === 'healthy' && snapshot.broker.status === 'healthy';
     res.status(isReady ? 200 : 503).json({ ready: isReady, ...snapshot });
   };
   app.get('/health/ready', ready);

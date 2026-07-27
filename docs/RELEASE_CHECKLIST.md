@@ -13,7 +13,9 @@
 - [ ] Alert, evidence, and outbox commit atomically
 - [ ] Unauthorized Socket.IO connection is rejected
 - [ ] n8n signed delivery succeeds or enters retry
-- [ ] JetStream raw/normalized/alert streams have age and byte limits
+- [ ] SNS topics and SQS queues/DLQs are KMS encrypted
+- [ ] SNS subscription filters route raw, normalized and alert subjects to the correct queues
+- [ ] SQS retries, success-only deletion and DLQ redrive are verified
 - [ ] Retention creates future partitions and dry-run deletes nothing
 - [ ] Events older than 72 hours expire; alerts/evidence remain
 - [ ] Run `npm run load-test:ingest -- /absolute/path/to/at-least-10000-events.ndjson`

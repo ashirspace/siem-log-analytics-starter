@@ -4,6 +4,10 @@ const boolFromEnv = z
   .string()
   .optional()
   .transform((value) => value?.toLowerCase() === 'true');
+const optionalUrl = z.preprocess(
+  (value) => (value === '' ? undefined : value),
+  z.string().url().optional()
+);
 
 export const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -19,27 +23,24 @@ export const envSchema = z.object({
 
   DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),
 
-  NATS_URL: z.string().default('nats://localhost:4222'),
-  NATS_USER: z.string().optional(),
-  NATS_PASSWORD: z.string().optional(),
-  NATS_STREAM_PREFIX: z.string().default('siem'),
-  NATS_CONNECT_MAX_ATTEMPTS: z.coerce.number().int().positive().default(10),
-  NATS_CONNECT_RETRY_MS: z.coerce.number().int().positive().default(2000),
-  NATS_CONSUMER_MAX_DELIVER: z.coerce.number().int().positive().default(5),
-  NATS_CONSUMER_BACKOFF_MS: z.coerce.number().int().positive().default(1000),
-  NATS_RECONNECT_WAIT_MS: z.coerce.number().int().positive().default(2000),
-  NATS_MAX_RECONNECT_ATTEMPTS: z.coerce.number().int().default(-1),
-  NATS_DUPLICATE_WINDOW_MS: z.coerce.number().int().positive().default(120_000),
-  NATS_MAX_BACKOFF_MS: z.coerce.number().int().positive().default(30_000),
-  NATS_STREAM_REPLICAS: z.coerce.number().int().min(1).max(5).default(1),
-  NATS_STREAM_MAX_AGE_SECONDS: z.coerce.number().int().positive().default(7 * 24 * 60 * 60),
-  NATS_STREAM_MAX_BYTES: z.coerce.number().int().default(-1),
-  NATS_RAW_MAX_AGE_HOURS: z.coerce.number().int().positive().default(6),
-  NATS_NORMALIZED_MAX_AGE_HOURS: z.coerce.number().int().positive().default(1),
-  NATS_ALERT_MAX_AGE_DAYS: z.coerce.number().int().positive().default(7),
-  NATS_RAW_MAX_BYTES: z.coerce.number().int().positive().default(50 * 1024 * 1024 * 1024),
-  NATS_EVENT_MAX_BYTES: z.coerce.number().int().positive().default(10 * 1024 * 1024 * 1024),
-  NATS_CONSUMER_MAX_ACK_PENDING: z.coerce.number().int().positive().default(2000),
+  BROKER_PROVIDER: z.literal('aws').default('aws'),
+  BROKER_SUBJECT_PREFIX: z.string().min(1).default('siem'),
+  BROKER_CONNECT_RETRY_MS: z.coerce.number().int().positive().default(2000),
+  BROKER_CONSUMER_MAX_DELIVER: z.coerce.number().int().min(2).max(100).default(5),
+  BROKER_CONSUMER_BACKOFF_MS: z.coerce.number().int().positive().default(1000),
+  BROKER_MAX_BACKOFF_MS: z.coerce.number().int().positive().default(30_000),
+  BROKER_DUPLICATE_WINDOW_MS: z.coerce.number().int().positive().default(5 * 60 * 1000),
+  AWS_REGION: z.string().min(1).default('ap-south-1'),
+  AWS_ENDPOINT_URL: optionalUrl,
+  AWS_SNS_LOGS_TOPIC_ARN: z.string().default('arn:aws:sns:ap-south-1:000000000000:sentinelflow-logs'),
+  AWS_SNS_EVENTS_TOPIC_ARN: z.string().default('arn:aws:sns:ap-south-1:000000000000:sentinelflow-events'),
+  AWS_SQS_PIPELINE_QUEUE_URL: z.string().url().default('http://localhost:4566/000000000000/sentinelflow-pipeline'),
+  AWS_SQS_API_LIVE_LOG_QUEUE_URL: z.string().url().default('http://localhost:4566/000000000000/sentinelflow-api-live-logs'),
+  AWS_SQS_API_LIVE_ALERT_QUEUE_URL: z.string().url().default('http://localhost:4566/000000000000/sentinelflow-api-live-alerts'),
+  AWS_SQS_VISIBILITY_TIMEOUT_SECONDS: z.coerce.number().int().min(1).max(43_200).default(60),
+  AWS_SQS_WAIT_TIME_SECONDS: z.coerce.number().int().min(1).max(20).default(20),
+  AWS_SECRETS_MANAGER_SECRET_ID: z.string().optional(),
+  AWS_KMS_KEY_ARN: z.string().optional(),
 
   JWT_ACCESS_SECRET: z.string().min(16, 'JWT_ACCESS_SECRET must contain at least 16 characters'),
   JWT_REFRESH_SECRET: z.string().min(16, 'JWT_REFRESH_SECRET must contain at least 16 characters'),
@@ -90,12 +91,10 @@ export const envSchema = z.object({
   INGEST_MAX_BATCH_SIZE: z.coerce.number().int().positive().max(10_000).default(1000),
   INGEST_BODY_LIMIT: z.string().min(1).default('16mb'),
   INGEST_PUBLISH_CONCURRENCY: z.coerce.number().int().positive().max(256).default(32),
-  // Keep comfortably below NATS' default 1 MiB maximum because the raw-message envelope and
-  // protocol headers also count toward the broker message size.
-  INGEST_MAX_EVENT_BYTES: z.coerce.number().int().positive().max(950_000).default(900_000),
+  // The raw envelope and SNS attributes also count toward SNS' 256 KiB message limit.
+  INGEST_MAX_EVENT_BYTES: z.coerce.number().int().positive().max(240_000).default(240_000),
   INGEST_STREAM_MAX_BYTES: z.coerce.number().int().positive().default(256 * 1024 * 1024),
-  INGEST_STREAM_MAX_EVENTS: z.coerce.number().int().positive().max(1_000_000).default(100_000)
-  ,
+  INGEST_STREAM_MAX_EVENTS: z.coerce.number().int().positive().max(1_000_000).default(100_000),
   SOURCE_DELAYED_AFTER_SECONDS: z.coerce.number().int().positive().default(120),
   SOURCE_DISCONNECTED_AFTER_SECONDS: z.coerce.number().int().positive().default(600)
 }).superRefine((config, context) => {
@@ -117,6 +116,21 @@ export const envSchema = z.object({
   }
   if (config.NODE_ENV === 'production' && /mysql:\/\/siem:siem@/i.test(config.DATABASE_URL)) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['DATABASE_URL'], message: 'Production database credentials must not use the development defaults' });
+  }
+  if (config.NODE_ENV === 'production' && config.AWS_ENDPOINT_URL) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['AWS_ENDPOINT_URL'], message: 'Production must use native AWS service endpoints, not LocalStack' });
+  }
+  if (
+    config.NODE_ENV === 'production' &&
+    [
+      config.AWS_SNS_LOGS_TOPIC_ARN,
+      config.AWS_SNS_EVENTS_TOPIC_ARN,
+      config.AWS_SQS_PIPELINE_QUEUE_URL,
+      config.AWS_SQS_API_LIVE_LOG_QUEUE_URL,
+      config.AWS_SQS_API_LIVE_ALERT_QUEUE_URL
+    ].some((value) => value.includes('000000000000') || value.includes('localhost'))
+  ) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['AWS_REGION'], message: 'Production AWS resource identifiers must not use LocalStack defaults' });
   }
   if (config.N8N_ENABLED && !config.N8N_ALERT_WEBHOOK_URL && !config.N8N_WEBHOOK_URL) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['N8N_ALERT_WEBHOOK_URL'], message: 'An n8n webhook URL is required when N8N_ENABLED=true' });
