@@ -4,6 +4,7 @@ build/
 .env
 .env.*
 !.env.example
+!.env.production.example
 *.log
 apps/api/data/
 reports/**
@@ -14,10 +15,6 @@ archive/**
 .vscode/
 .idea/
 *.tsbuildinfo
-package.json
-package-lock.json
-
-
 # Build/test artifacts
 coverage/
 .nyc_output/

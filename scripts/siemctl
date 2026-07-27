@@ -1,0 +1,249 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ENV_FILE="${SIEM_ENV_FILE:-${ROOT_DIR}/.env.production}"
+COMPOSE=(docker compose -f "${ROOT_DIR}/compose.production.yml" --env-file "${ENV_FILE}")
+
+die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
+info() { printf '%s\n' "$*"; }
+need() { command -v "$1" >/dev/null 2>&1 || die "$1 is required. Install it and retry."; }
+
+set_env() {
+  local key="$1" value="$2" temp
+  temp="$(mktemp)"
+  awk -v key="$key" -v value="$value" '
+    BEGIN { found=0 }
+    $0 ~ "^" key "=" { print key "=" value; found=1; next }
+    { print }
+    END { if (!found) print key "=" value }
+  ' "${ENV_FILE}" > "${temp}"
+  mv "${temp}" "${ENV_FILE}"
+}
+
+load_env() {
+  [[ -f "${ENV_FILE}" ]] || die "Missing ${ENV_FILE}. Copy .env.production.example first."
+  set -a
+  # shellcheck disable=SC1090
+  source "${ENV_FILE}"
+  set +a
+}
+
+generate_secret() {
+  openssl rand -hex "${1:-32}"
+}
+
+cmd_init() {
+  need openssl
+  if [[ ! -f "${ENV_FILE}" ]]; then
+    cp "${ROOT_DIR}/.env.production.example" "${ENV_FILE}"
+    info "Created ${ENV_FILE}"
+  fi
+  load_env
+  [[ -n "${MYSQL_PASSWORD:-}" ]] || set_env MYSQL_PASSWORD "$(generate_secret 18)"
+  [[ -n "${MYSQL_ROOT_PASSWORD:-}" ]] || set_env MYSQL_ROOT_PASSWORD "$(generate_secret 24)"
+  [[ -n "${NATS_PASSWORD:-}" ]] || set_env NATS_PASSWORD "$(generate_secret 24)"
+  [[ -n "${JWT_ACCESS_SECRET:-}" ]] || set_env JWT_ACCESS_SECRET "$(generate_secret 32)"
+  [[ -n "${JWT_REFRESH_SECRET:-}" ]] || set_env JWT_REFRESH_SECRET "$(generate_secret 32)"
+  [[ -n "${API_KEY_HASH_SECRET:-}" ]] || set_env API_KEY_HASH_SECRET "$(generate_secret 32)"
+  [[ -n "${N8N_ENCRYPTION_KEY:-}" ]] || set_env N8N_ENCRYPTION_KEY "$(generate_secret 32)"
+  [[ -n "${N8N_WEBHOOK_SECRET:-}" ]] || set_env N8N_WEBHOOK_SECRET "$(generate_secret 32)"
+  load_env
+  set_env DATABASE_URL "mysql://${MYSQL_USER}:${MYSQL_PASSWORD}@mysql:3306/${MYSQL_DATABASE}"
+  chmod 600 "${ENV_FILE}"
+  info "Generated missing secrets in ${ENV_FILE} (values were not printed)."
+  info "Set PUBLIC_BASE_URL, FRONTEND_ORIGIN, admin email/password, and TLS paths before install."
+}
+
+validate_config() {
+  load_env
+  local failed=0
+  for key in PUBLIC_BASE_URL FRONTEND_ORIGIN MYSQL_DATABASE MYSQL_USER MYSQL_PASSWORD MYSQL_ROOT_PASSWORD DATABASE_URL NATS_USER NATS_PASSWORD JWT_ACCESS_SECRET JWT_REFRESH_SECRET API_KEY_HASH_SECRET N8N_ENCRYPTION_KEY N8N_WEBHOOK_SECRET SEED_ADMIN_EMAIL SEED_ADMIN_PASSWORD TLS_CERT_PATH TLS_KEY_PATH; do
+    [[ -n "${!key:-}" && "${!key}" != *"<password>"* ]] || { printf 'Missing or placeholder: %s\n' "$key" >&2; failed=1; }
+  done
+  [[ -f "${TLS_CERT_PATH:-/nonexistent}" ]] || { printf 'TLS certificate not found: %s\n' "${TLS_CERT_PATH:-unset}" >&2; failed=1; }
+  [[ -f "${TLS_KEY_PATH:-/nonexistent}" ]] || { printf 'TLS key not found: %s\n' "${TLS_KEY_PATH:-unset}" >&2; failed=1; }
+  return "$failed"
+}
+
+cmd_install() {
+  [[ "$(uname -s)" == "Linux" ]] || die "Production install requires Linux. Use Compose locally only for development."
+  need docker
+  docker compose version >/dev/null 2>&1 || die "Docker Compose v2 is required."
+  validate_config || die "Configuration validation failed. Correct the items above."
+  local free_kb
+  free_kb="$(df -Pk "${ROOT_DIR}" | awk 'NR==2 {print $4}')"
+  (( free_kb >= 20 * 1024 * 1024 )) || die "At least 20 GB free disk space is required."
+  for port in 80 443; do
+    if command -v ss >/dev/null && ss -ltn | awk '{print $4}' | grep -Eq ":${port}$"; then
+      die "Port ${port} is already in use. Stop the conflicting service and retry."
+    fi
+  done
+  "${COMPOSE[@]}" config >/dev/null
+  info "Install checks passed."
+}
+
+cmd_start() {
+  validate_config || die "Configuration validation failed."
+  "${COMPOSE[@]}" up -d --build
+  info "ABP SIEM started. Run ./scripts/siemctl status."
+}
+
+cmd_stop() { "${COMPOSE[@]}" stop; }
+cmd_restart() { "${COMPOSE[@]}" restart; cmd_status; }
+
+cmd_status() {
+  load_env
+  info "ABP SIEM Status"
+  "${COMPOSE[@]}" ps
+  info ""
+  if curl --fail --silent --show-error --max-time 8 "${PUBLIC_BASE_URL}/health/dependencies"; then
+    info ""
+  else
+    info "Gateway/API readiness failed. Run ./scripts/siemctl doctor."
+    return 1
+  fi
+}
+
+wait_healthy() {
+  local service="$1" attempts=60
+  while (( attempts-- > 0 )); do
+    local id status
+    id="$("${COMPOSE[@]}" ps -q "$service")"
+    status="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$id" 2>/dev/null || true)"
+    [[ "$status" == "healthy" || "$status" == "exited" ]] && return 0
+    sleep 2
+  done
+  die "${service} did not become healthy. Run: ./scripts/siemctl logs ${service}"
+}
+
+cmd_reconnect() {
+  need docker
+  "${COMPOSE[@]}" up -d mysql
+  wait_healthy mysql
+  "${COMPOSE[@]}" up -d nats
+  wait_healthy nats
+  "${COMPOSE[@]}" up -d --force-recreate worker api
+  wait_healthy worker
+  wait_healthy api
+  "${COMPOSE[@]}" up -d dashboard gateway
+  wait_healthy dashboard
+  wait_healthy gateway
+  info "Connections restored without deleting data."
+  cmd_test
+}
+
+cmd_test() {
+  load_env
+  curl --fail --silent --show-error --max-time 10 "${PUBLIC_BASE_URL}/health/ready" >/dev/null ||
+    die "API is not ready. Run ./scripts/siemctl doctor."
+  if [[ -n "${SIEM_TEST_API_KEY:-}" ]]; then
+    curl --fail --silent --show-error -X POST "${PUBLIC_BASE_URL}/api/v1/logs" \
+      -H "Content-Type: application/json" \
+      -H "X-API-Key: ${SIEM_TEST_API_KEY}" \
+      -d "{\"timestamp\":\"$(date -u +%FT%TZ)\",\"message\":\"ABP SIEM manager connection test\",\"eventType\":\"connection_test\"}" >/dev/null ||
+      die "Authenticated ingestion test failed. Check the source key and source status."
+    info "Readiness and authenticated ingestion tests passed."
+  else
+    info "Readiness passed. Set SIEM_TEST_API_KEY in the environment to include an ingestion test."
+  fi
+}
+
+cmd_doctor() {
+  local failed=0
+  need docker
+  validate_config || failed=1
+  "${COMPOSE[@]}" config >/dev/null || failed=1
+  "${COMPOSE[@]}" ps || failed=1
+  load_env
+  curl --fail --silent --show-error --max-time 10 "${PUBLIC_BASE_URL}/health/dependencies" || failed=1
+  info ""
+  df -h "${ROOT_DIR}"
+  (( failed == 0 )) || die "Doctor found critical failures. Review the output and service logs."
+  info "Doctor found no critical failures."
+}
+
+cmd_retention() {
+  local mode="${1:-}"
+  case "$mode" in
+    dry-run) "${COMPOSE[@]}" run --rm retention node apps/retention/dist/index.js --once --dry-run ;;
+    run) "${COMPOSE[@]}" run --rm retention node apps/retention/dist/index.js --once ;;
+    *) die "Usage: ./scripts/siemctl retention {dry-run|run}" ;;
+  esac
+}
+
+cmd_backup() {
+  load_env
+  local full="${1:-}" stamp backup_dir archive_file tables
+  stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+  backup_dir="${ROOT_DIR}/backups/${stamp}"
+  mkdir -p "${backup_dir}"
+  tables="tenants users sources source_api_keys rules alerts alert_evidence audit_log automation_outbox"
+  [[ "$full" == "--full" ]] && tables="${tables} events_hot event_dedup dead_letter_events retention_history"
+  "${COMPOSE[@]}" exec -T mysql mysqldump -u root --password="${MYSQL_ROOT_PASSWORD}" "${MYSQL_DATABASE}" ${tables} > "${backup_dir}/siem.sql"
+  "${COMPOSE[@]}" exec -T n8n tar -C /home/node -czf - .n8n > "${backup_dir}/n8n.tar.gz"
+  archive_file="${ROOT_DIR}/backups/abp-siem-${stamp}.tar.gz"
+  tar -C "${backup_dir}" -czf "${archive_file}" .
+  if [[ -n "${BACKUP_PASSWORD:-}" ]]; then
+    openssl enc -aes-256-cbc -pbkdf2 -salt -in "${archive_file}" -out "${archive_file}.enc" -pass env:BACKUP_PASSWORD
+    archive_file="${archive_file}.enc"
+  fi
+  info "Backup created: ${archive_file}"
+}
+
+cmd_restore() {
+  local archive_file="${1:-}"
+  [[ -f "$archive_file" ]] || die "Backup file not found: ${archive_file}"
+  load_env
+  local work archive_to_read
+  work="$(mktemp -d)"
+  archive_to_read="$archive_file"
+  if [[ "$archive_file" == *.enc ]]; then
+    [[ -n "${BACKUP_PASSWORD:-}" ]] || die "BACKUP_PASSWORD is required for this encrypted backup."
+    archive_to_read="${work}/backup.tar.gz"
+    openssl enc -d -aes-256-cbc -pbkdf2 -in "$archive_file" -out "$archive_to_read" -pass env:BACKUP_PASSWORD
+  fi
+  tar -C "$work" -xzf "$archive_to_read"
+  [[ -f "${work}/siem.sql" ]] || die "Backup does not contain siem.sql"
+  "${COMPOSE[@]}" exec -T mysql mysql -u root --password="${MYSQL_ROOT_PASSWORD}" "${MYSQL_DATABASE}" < "${work}/siem.sql"
+  info "Database restore complete. Restart services and run ./scripts/siemctl doctor."
+}
+
+cmd_rotate_source_key() {
+  local source_id="${1:-}"
+  [[ "$source_id" =~ ^[0-9a-fA-F-]{36}$ ]] || die "A source UUID is required."
+  load_env
+  local login token
+  login="$(curl --fail --silent -X POST "${PUBLIC_BASE_URL}/api/auth/login" -H 'Content-Type: application/json' \
+    -d "{\"email\":\"${SEED_ADMIN_EMAIL}\",\"password\":\"${SEED_ADMIN_PASSWORD}\"}")"
+  token="$(node -e 'const d=JSON.parse(process.argv[1]); process.stdout.write(d.accessToken)' "$login")"
+  curl --fail --silent -X POST "${PUBLIC_BASE_URL}/api/v1/sources/${source_id}/keys/rotate" \
+    -H "Content-Type: application/json" -H "Authorization: Bearer ${token}" -d '{}'
+  info ""
+  info "Copy the plaintext key now; it cannot be recovered later."
+}
+
+cmd_logs() {
+  local service="${1:-}"
+  if [[ -n "$service" ]]; then "${COMPOSE[@]}" logs --tail=200 -f "$service"; else "${COMPOSE[@]}" logs --tail=200 -f; fi
+}
+
+case "${1:-help}" in
+  init) cmd_init ;;
+  install) cmd_install ;;
+  start) cmd_start ;;
+  stop) cmd_stop ;;
+  restart) cmd_restart ;;
+  status) cmd_status ;;
+  reconnect) cmd_reconnect ;;
+  test) cmd_test ;;
+  doctor) cmd_doctor ;;
+  logs) shift; cmd_logs "${1:-}" ;;
+  retention) shift; cmd_retention "${1:-}" ;;
+  backup) shift; cmd_backup "${1:-}" ;;
+  restore) shift; cmd_restore "${1:-}" ;;
+  rotate-source-key) shift; cmd_rotate_source_key "${1:-}" ;;
+  *)
+    info "Usage: ./scripts/siemctl {init|install|start|stop|restart|status|reconnect|test|doctor|logs [service]|retention {dry-run|run}|backup [--full]|restore <file>|rotate-source-key <source-id>}"
+    ;;
+esac
