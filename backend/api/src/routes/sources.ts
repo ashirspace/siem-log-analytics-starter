@@ -4,6 +4,7 @@ import { and, desc, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { requireAuth, requirePermission } from '../auth/middleware.js';
 import { recordAudit } from '../lib/audit.js';
+import { isMysqlDuplicateEntry } from '../lib/database-errors.js';
 import { generateSourceApiKey } from '../lib/source-keys.js';
 
 const SOURCE_TYPES = ['application_json', 'nginx', 'linux', 'windows', 'custom_http'] as const;
@@ -127,6 +128,9 @@ export function registerSourceRoutes(app: express.Express, config: SourceRoutesC
         curlCommand: `curl -X POST "${endpoint}" -H "Content-Type: application/json" -H "X-API-Key: ${generated.plaintext}" -d '{"timestamp":"${new Date().toISOString()}","message":"ABP SIEM connection test","eventType":"connection_test"}'`
       });
     } catch (error) {
+      if (isMysqlDuplicateEntry(error)) {
+        return res.status(409).json({ error: 'A source with this name already exists' });
+      }
       next(error);
     }
   });
