@@ -27,14 +27,14 @@ export interface EnrichAndDetectDeps {
   ruleIdByKey: Map<string, string>;
 }
 
-/** Best-effort: creates/refreshes a `sources` row so source-silence checks (spec §14 rule 20)
- * have real lastEventAt data without requiring separate admin source registration yet. */
+/** Best-effort heartbeat refresh for a registered source. Sources must be provisioned through
+ * the management API so tenant source-count and exclusive-activation policies cannot be bypassed. */
 async function touchSource(db: Database, tenantUuid: string, name: string, sourceType: string, integration: string | null): Promise<void> {
   const now = new Date();
   await db
-    .insert(schema.sources)
-    .values({ tenantId: tenantUuid, name, sourceType, integration, lastSeenAt: now, lastEventAt: now, status: 'healthy' })
-    .onDuplicateKeyUpdate({ set: { sourceType, integration, lastSeenAt: now, lastEventAt: now, status: 'healthy', updatedAt: now } });
+    .update(schema.sources)
+    .set({ sourceType, integration, lastSeenAt: now, lastEventAt: now, status: 'healthy', updatedAt: now })
+    .where(and(eq(schema.sources.tenantId, tenantUuid), eq(schema.sources.name, name)));
 }
 
 export function createEnrichAndDetectHandler(deps: EnrichAndDetectDeps): OnEventStored {

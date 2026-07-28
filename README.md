@@ -70,9 +70,11 @@ keys, backups, certificates, or n8n credentials.
 ./scripts/siemctl stop
 ```
 
-Sources are created in the **Sources** dashboard section. Each key is shown once,
-stored only as an HMAC digest, and can be rotated or revoked independently. Collector
-templates are under `collectors/`.
+Sources and their backend-generated HTTP configuration are managed in the **Sources**
+dashboard section; there is no separate connector UI. Each key is shown once, stored only
+as an HMAC digest, and can be rotated or revoked independently. A tenant can configure at
+most three sources and activate at most one at a time. Activating a source atomically
+deactivates the others. Collector templates are under `collectors/`.
 
 ## Repository layout
 

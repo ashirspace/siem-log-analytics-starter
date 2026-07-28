@@ -1,11 +1,17 @@
 import type express from 'express';
 import { schema, type Database } from '@siem/database';
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, ne, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { requireAuth, requirePermission } from '../auth/middleware.js';
 import { recordAudit } from '../lib/audit.js';
 import { isMysqlDuplicateEntry } from '../lib/database-errors.js';
 import { generateSourceApiKey } from '../lib/source-keys.js';
+import {
+  assertSourceCapacity,
+  MAX_ACTIVE_SOURCES_PER_TENANT,
+  MAX_SOURCES_PER_TENANT,
+  SourcePolicyError
+} from '../lib/source-policy.js';
 
 const SOURCE_TYPES = ['application_json', 'nginx', 'linux', 'windows', 'custom_http'] as const;
 const DEFAULT_PARSERS: Record<(typeof SOURCE_TYPES)[number], string> = {
@@ -53,7 +59,36 @@ function sourceResponse(source: typeof schema.sources.$inferSelect, config: Sour
   return {
     ...source,
     health: sourceHealth(source, config.delayedAfterSeconds, config.disconnectedAfterSeconds),
-    ingestionEndpoint: `${config.publicBaseUrl.replace(/\/$/, '')}/api/v1/logs`
+    ingestionEndpoint: `${config.publicBaseUrl.replace(/\/$/, '')}/api/v1/logs`,
+    httpConfiguration: sourceHttpConfiguration(config)
+  };
+}
+
+function sourceHttpConfiguration(config: SourceRoutesConfig) {
+  return {
+    mode: 'push' as const,
+    method: 'POST' as const,
+    endpoint: `${config.publicBaseUrl.replace(/\/$/, '')}/api/v1/logs`,
+    contentType: 'application/json',
+    authentication: {
+      type: 'api_key_header' as const,
+      header: 'X-API-Key'
+    },
+    delivery: {
+      provider: 'aws' as const,
+      transport: 'SNS/SQS',
+      behavior: 'durable_at_least_once'
+    },
+    limits: {
+      sourcesPerTenant: MAX_SOURCES_PER_TENANT,
+      activeSourcesPerTenant: MAX_ACTIVE_SOURCES_PER_TENANT
+    },
+    examplePayload: {
+      timestamp: new Date().toISOString(),
+      severity: 'informational',
+      eventType: 'application',
+      message: 'Website security event'
+    }
   };
 }
 
@@ -86,48 +121,82 @@ export function registerSourceRoutes(app: express.Express, config: SourceRoutesC
   app.get('/api/v1/sources', ...canRead, list);
   app.get('/api/v2/sources', ...canRead, list);
 
+  app.get('/api/v1/sources/http-configuration', ...canRead, (_req, res) => {
+    res.json(sourceHttpConfiguration(config));
+  });
+
   app.post('/api/v1/sources', ...canManage, async (req, res, next) => {
     try {
       const input = createSourceSchema.parse(req.body);
-      const [inserted] = await config.db
-        .insert(schema.sources)
-        .values({
-          tenantId: req.user!.tenantId,
-          name: input.name,
-          sourceType: input.sourceType,
-          parserName: input.parserName ?? DEFAULT_PARSERS[input.sourceType],
-          integration: 'http',
-          status: 'disconnected'
-        })
-        .$returningId();
-      const source = await findTenantSource(config, req.user!.tenantId, inserted.id);
-      if (!source) throw new Error('Created source could not be reloaded');
+      const tenantId = req.user!.tenantId;
       const generated = generateSourceApiKey(config.apiKeyHashSecret);
-      const [keyId] = await config.db
-        .insert(schema.sourceApiKeys)
-        .values({
-          sourceId: source.id,
-          keyPrefix: generated.prefix,
-          keyHash: generated.hash,
-          rateLimitPerMinute: input.rateLimitPerMinute
-        })
-        .$returningId();
+      const created = await config.db.transaction(async (tx) => {
+        await tx.execute(sql`SELECT id FROM tenants WHERE id = ${tenantId} FOR UPDATE`);
+        const existing = await tx
+          .select({ id: schema.sources.id, enabled: schema.sources.enabled })
+          .from(schema.sources)
+          .where(eq(schema.sources.tenantId, tenantId));
+        assertSourceCapacity(existing.length);
+        const enabled = !existing.some((source) => source.enabled);
+        const [inserted] = await tx
+          .insert(schema.sources)
+          .values({
+            tenantId,
+            name: input.name,
+            sourceType: input.sourceType,
+            parserName: input.parserName ?? DEFAULT_PARSERS[input.sourceType],
+            integration: 'http-aws',
+            enabled,
+            status: enabled ? 'disconnected' : 'disabled'
+          })
+          .$returningId();
+        const [keyId] = await tx
+          .insert(schema.sourceApiKeys)
+          .values({
+            sourceId: inserted.id,
+            keyPrefix: generated.prefix,
+            keyHash: generated.hash,
+            rateLimitPerMinute: input.rateLimitPerMinute
+          })
+          .$returningId();
+        return { sourceId: inserted.id, keyId: keyId.id, enabled };
+      });
+      const source = await findTenantSource(config, tenantId, created.sourceId);
+      if (!source) throw new Error('Created source could not be reloaded');
       await recordAudit(config.db, {
-        tenantId: req.user!.tenantId,
+        tenantId,
         actorId: req.user!.sub,
         action: 'source.created',
         targetType: 'source',
         targetId: source.id,
-        metadata: { sourceType: source.sourceType, parserName: source.parserName, keyId: keyId.id }
+        metadata: {
+          sourceType: source.sourceType,
+          parserName: source.parserName,
+          keyId: created.keyId,
+          enabled: created.enabled,
+          integration: 'http-aws'
+        }
       });
       const endpoint = `${config.publicBaseUrl.replace(/\/$/, '')}/api/v1/logs`;
       res.status(201).json({
         source: sourceResponse(source, config),
-        key: { id: keyId.id, prefix: generated.prefix, plaintext: generated.plaintext, shownOnce: true },
+        key: { id: created.keyId, prefix: generated.prefix, plaintext: generated.plaintext, shownOnce: true },
         ingestionEndpoint: endpoint,
+        httpConfiguration: {
+          ...sourceHttpConfiguration(config),
+          authentication: {
+            ...sourceHttpConfiguration(config).authentication,
+            value: generated.plaintext,
+            shownOnce: true
+          }
+        },
+        activationRequired: !created.enabled,
         curlCommand: `curl -X POST "${endpoint}" -H "Content-Type: application/json" -H "X-API-Key: ${generated.plaintext}" -d '{"timestamp":"${new Date().toISOString()}","message":"ABP SIEM connection test","eventType":"connection_test"}'`
       });
     } catch (error) {
+      if (error instanceof SourcePolicyError) {
+        return res.status(409).json({ error: error.message, code: error.code });
+      }
       if (isMysqlDuplicateEntry(error)) {
         return res.status(409).json({ error: 'A source with this name already exists' });
       }
@@ -278,12 +347,89 @@ export function registerSourceRoutes(app: express.Express, config: SourceRoutesC
       const source = await findTenantSource(config, req.user!.tenantId, String(req.params.id));
       if (!source) return res.status(404).json({ error: 'Source not found' });
       const input = z.object({ enabled: z.boolean() }).parse(req.body);
-      await config.db
-        .update(schema.sources)
-        .set({ enabled: input.enabled, status: input.enabled ? 'disconnected' : 'disabled', updatedAt: new Date() })
-        .where(eq(schema.sources.id, source.id));
+      const tenantId = req.user!.tenantId;
+      const now = new Date();
+      await config.db.transaction(async (tx) => {
+        await tx.execute(sql`SELECT id FROM tenants WHERE id = ${tenantId} FOR UPDATE`);
+        if (input.enabled) {
+          await tx
+            .update(schema.sources)
+            .set({ enabled: false, status: 'disabled', updatedAt: now })
+            .where(and(eq(schema.sources.tenantId, tenantId), ne(schema.sources.id, source.id)));
+        }
+        await tx
+          .update(schema.sources)
+          .set({
+            enabled: input.enabled,
+            status: input.enabled ? 'disconnected' : 'disabled',
+            updatedAt: now
+          })
+          .where(and(eq(schema.sources.id, source.id), eq(schema.sources.tenantId, tenantId)));
+      });
+      await recordAudit(config.db, {
+        tenantId,
+        actorId: req.user!.sub,
+        action: input.enabled ? 'source.activated' : 'source.deactivated',
+        targetType: 'source',
+        targetId: source.id,
+        metadata: { exclusive: input.enabled }
+      });
       const updated = await findTenantSource(config, req.user!.tenantId, source.id);
       res.json(updated ? sourceResponse(updated, config) : null);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.delete('/api/v1/sources/:id', ...canManage, async (req, res, next) => {
+    try {
+      const tenantId = req.user!.tenantId;
+      const source = await findTenantSource(config, tenantId, String(req.params.id));
+      if (!source) return res.status(404).json({ error: 'Source not found' });
+      await config.db.transaction(async (tx) => {
+        await tx.execute(sql`SELECT id FROM tenants WHERE id = ${tenantId} FOR UPDATE`);
+        await tx.delete(schema.eventDedup).where(eq(schema.eventDedup.sourceId, source.id));
+        await tx
+          .delete(schema.websiteConnections)
+          .where(
+            and(
+              eq(schema.websiteConnections.tenantId, tenantId),
+              eq(schema.websiteConnections.sourceName, source.name)
+            )
+          );
+        await tx.delete(schema.sourceApiKeys).where(eq(schema.sourceApiKeys.sourceId, source.id));
+        await tx
+          .delete(schema.sources)
+          .where(and(eq(schema.sources.id, source.id), eq(schema.sources.tenantId, tenantId)));
+      });
+      await recordAudit(config.db, {
+        tenantId,
+        actorId: req.user!.sub,
+        action: 'source.deleted',
+        targetType: 'source',
+        targetId: source.id,
+        metadata: { name: source.name, preservedHistoricalEvents: true }
+      });
+      res.status(204).end();
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.get('/api/v1/sources/:id/config/http', ...canManage, async (req, res, next) => {
+    try {
+      const source = await findTenantSource(config, req.user!.tenantId, String(req.params.id));
+      if (!source) return res.status(404).json({ error: 'Source not found' });
+      const safeName = source.name.replace(/[^a-z0-9]+/gi, '-').toLowerCase();
+      res.setHeader('Content-Disposition', `attachment; filename="${safeName}-http-config.json"`);
+      res.json({
+        source: { id: source.id, name: source.name, active: source.enabled },
+        ...sourceHttpConfiguration(config),
+        authentication: {
+          ...sourceHttpConfiguration(config).authentication,
+          value: '${SIEM_SOURCE_API_KEY}'
+        }
+      });
     } catch (error) {
       next(error);
     }

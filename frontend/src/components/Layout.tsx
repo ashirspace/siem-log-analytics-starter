@@ -3,7 +3,7 @@ import { NavLink, Outlet, useLocation } from 'react-router';
 import { useAuth } from '../lib/auth';
 import type { LiveConnectionStatus } from '../lib/socket';
 
-type IconName = 'overview' | 'logs' | 'alerts' | 'rules' | 'sources' | 'connectors' | 'health';
+type IconName = 'overview' | 'logs' | 'alerts' | 'rules' | 'sources' | 'health';
 
 const NAV_GROUPS: Array<{
   label: string;
@@ -17,7 +17,6 @@ const NAV_GROUPS: Array<{
       { to: '/alerts', label: 'Alerts', icon: 'alerts' },
       { to: '/rules', label: 'Detection Rules', icon: 'rules' },
       { to: '/sources', label: 'Sources', icon: 'sources' },
-      { to: '/connectors', label: 'Connectors', icon: 'connectors' },
       { to: '/system-health', label: 'System Health', icon: 'health' }
     ]
   }
@@ -29,7 +28,6 @@ const ICON_PATHS: Record<IconName, ReactNode> = {
   alerts: <><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9" /><path d="M10 21h4" /></>,
   rules: <><path d="m4 7 3 3 5-6M14 7h6M4 17l3-3 3 3M4 14l6 6M14 17h6" /></>,
   sources: <><ellipse cx="12" cy="5" rx="8" ry="3" /><path d="M4 5v7c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12v7c0 1.7 3.6 3 8 3s8-1.3 8-3v-7" /></>,
-  connectors: <><path d="M8 12h8M5 9v6M19 9v6" /><rect x="2" y="6" width="6" height="12" rx="2" /><rect x="16" y="6" width="6" height="12" rx="2" /></>,
   health: <><path d="M3 12h4l2-7 4 14 2-7h6" /><circle cx="12" cy="12" r="10" /></>
 };
 

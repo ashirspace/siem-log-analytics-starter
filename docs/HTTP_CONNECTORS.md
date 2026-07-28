@@ -46,17 +46,20 @@ docker compose -p abp-siem-local \
   --env-file .env.production up -d --build
 ```
 
-Open `http://localhost:5174/connectors`. The LocalStack override uses a dedicated HTTP
+Open `http://localhost:5174/sources`. The LocalStack override uses a dedicated HTTP
 gateway on port 5174; production keeps the HTTPS-only gateway on ports 80 and 443.
 
 LocalStack development enables private-network and insecure-HTTP connector requests so a
 mock API on the Docker network can be tested. Production config validation rejects
 `CONNECTOR_ALLOW_INSECURE_HTTP=true`.
 
-Open the dashboard, sign in, choose **Connectors**, and select **Add connector**. The wizard
-explains every field and includes configuration-only starters for a generic REST API,
-GitHub-audit-style data, Cloudflare-security-style data, and an application webhook.
-Those starters do not claim complete vendor compatibility.
+Open the dashboard, sign in, and choose **Sources**. The source workflow returns the
+backend-managed HTTP endpoint and a one-time source API key. Websites send events to that
+endpoint and the API publishes them to the same AWS SNS/SQS path as every other ingestion
+method. The dashboard enforces three configured sources and one active source per tenant.
+
+The outbound pull/webhook connector APIs remain available for automation and backend-only
+administration, but they no longer have a separate dashboard page.
 
 ## Credentials
 

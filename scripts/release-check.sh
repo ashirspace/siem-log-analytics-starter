@@ -34,6 +34,8 @@ check "Evidence table present" grep -q 'CREATE TABLE `alert_evidence`' database/
 check "Outbox table present" grep -q 'CREATE TABLE `automation_outbox`' database/migrations/0006_abp_production_pilot.sql
 check "HTTP connector tables present" bash -c \
   "grep -q 'CREATE TABLE \`connectors\`' database/migrations/0007_http_connectors.sql && grep -q 'CREATE TABLE \`connector_runs\`' database/migrations/0007_http_connectors.sql"
+check "Source connection policy present" bash -c \
+  "grep -q 'source_rank' database/migrations/0008_source_connection_policy.sql && grep -q 'MAX_SOURCES_PER_TENANT = 3' backend/api/src/lib/source-policy.ts"
 check "72-hour retention configured" grep -q '^EVENT_RETENTION_HOURS=72' .env.production.example
 check "Manager reconnect command present" grep -q '^cmd_reconnect()' scripts/siemctl
 

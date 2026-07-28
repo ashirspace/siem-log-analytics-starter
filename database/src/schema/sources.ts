@@ -44,7 +44,7 @@ export const sourceApiKeys = mysqlTable(
   'source_api_keys',
   {
     id: idColumn('id').primaryKey(),
-    sourceId: varchar('source_id', { length: 36 }).notNull().references(() => sources.id),
+    sourceId: varchar('source_id', { length: 36 }).notNull().references(() => sources.id, { onDelete: 'cascade' }),
     keyPrefix: varchar('key_prefix', { length: 24 }).notNull(),
     keyHash: varchar('key_hash', { length: 64 }).notNull(),
     enabled: boolean('enabled').notNull().default(true),

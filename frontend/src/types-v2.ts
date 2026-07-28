@@ -185,8 +185,35 @@ export interface SourceV2 {
   eventsReceived: number;
   eventsRejected: number;
   ingestionEndpoint: string;
+  httpConfiguration: SourceHttpConfiguration;
   silenceThresholdMinutes: number;
   silent: boolean;
+}
+
+export interface SourceHttpConfiguration {
+  mode: 'push';
+  method: 'POST';
+  endpoint: string;
+  contentType: 'application/json';
+  authentication: {
+    type: 'api_key_header';
+    header: 'X-API-Key';
+  };
+  delivery: {
+    provider: 'aws';
+    transport: 'SNS/SQS';
+    behavior: 'durable_at_least_once';
+  };
+  limits: {
+    sourcesPerTenant: number;
+    activeSourcesPerTenant: number;
+  };
+  examplePayload: {
+    timestamp: string;
+    severity: string;
+    eventType: string;
+    message: string;
+  };
 }
 
 export interface OverviewData {
@@ -204,74 +231,4 @@ export interface OverviewData {
   recentCriticalAlerts: AlertV2[];
   sourceHealth: SourceV2[];
   generatedAt: string;
-}
-
-export type ConnectorType = 'http_pull' | 'webhook';
-export type ConnectorHealth = 'healthy' | 'degraded' | 'failing' | 'disabled' | 'never_run';
-export type ConnectorAuthType = 'none' | 'api_key_header' | 'bearer_token' | 'basic_auth' | 'custom_headers';
-export type ConnectorPaginationType = 'none' | 'cursor' | 'page_number' | 'next_url' | 'timestamp';
-
-export interface ConnectorV2 {
-  id: string;
-  tenantId: string;
-  name: string;
-  description: string | null;
-  connectorType: ConnectorType;
-  source: string;
-  sourceType: string;
-  enabled: boolean;
-  status: ConnectorHealth;
-  baseUrl: string | null;
-  httpMethod: 'GET' | 'POST';
-  authenticationType: ConnectorAuthType;
-  credentialReference: string | null;
-  credentialConfigured: boolean;
-  authenticationConfig: Record<string, unknown>;
-  headers: Record<string, string>;
-  queryParameters: Record<string, string>;
-  requestBody: unknown;
-  pollingIntervalSeconds: number;
-  timeoutMs: number;
-  eventsPath: string | null;
-  paginationType: ConnectorPaginationType;
-  paginationParameter: string | null;
-  nextCursorPath: string | null;
-  nextUrlPath: string | null;
-  timestampParameter: string | null;
-  parserOverride: string | null;
-  lastCursor: string | null;
-  lastRunAt: string | null;
-  lastSuccessAt: string | null;
-  lastFailureAt: string | null;
-  lastEventAt: string | null;
-  consecutiveFailures: number;
-  eventsReceived: number;
-  maxEventsPerRun: number;
-  maxPagesPerRun: number;
-  allowPrivateNetworks: boolean;
-  webhookSignatureHeader: string | null;
-  ipAllowlist: string[];
-  nextScheduledRun: string | null;
-  webhookUrl: string | null;
-  createdAt: string;
-  updatedAt: string;
-  latestRun?: ConnectorRun | null;
-}
-
-export interface ConnectorRun {
-  id: string;
-  connectorId: string;
-  triggerType: 'scheduled' | 'manual' | 'test' | 'webhook';
-  status: 'running' | 'success' | 'partial' | 'failed';
-  startedAt: string;
-  completedAt: string | null;
-  eventsFetched: number;
-  eventsPublished: number;
-  eventsSkipped: number;
-  requestCount: number;
-  responseStatus: number | null;
-  nextCursor: string | null;
-  errorCode: string | null;
-  errorMessage: string | null;
-  durationMs: number | null;
 }
