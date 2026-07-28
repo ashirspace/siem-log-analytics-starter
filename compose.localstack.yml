@@ -76,5 +76,13 @@ services:
     environment:
       <<: *local-aws-env
 
+  gateway:
+    volumes: !override
+      - ./infra/gateway/local.conf:/etc/nginx/conf.d/default.conf:ro
+    ports: !override
+      - "5174:80"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/ >/dev/null || exit 1"]
+
 volumes:
   localstack_data:

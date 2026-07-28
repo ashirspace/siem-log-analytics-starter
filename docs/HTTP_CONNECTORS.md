@@ -41,9 +41,13 @@ detection path.
 ```bash
 cp .env.production.example .env.production
 ./scripts/siemctl init
-docker compose -f compose.production.yml -f compose.localstack.yml \
+docker compose -p abp-siem-local \
+  -f compose.production.yml -f compose.localstack.yml \
   --env-file .env.production up -d --build
 ```
+
+Open `http://localhost:5174/connectors`. The LocalStack override uses a dedicated HTTP
+gateway on port 5174; production keeps the HTTPS-only gateway on ports 80 and 443.
 
 LocalStack development enables private-network and insecure-HTTP connector requests so a
 mock API on the Docker network can be tested. Production config validation rejects

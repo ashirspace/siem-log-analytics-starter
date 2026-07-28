@@ -105,9 +105,14 @@ npm run build
 Local AWS-compatible development:
 
 ```bash
-docker compose -f compose.production.yml -f compose.localstack.yml \
+docker compose -p abp-siem-local \
+  -f compose.production.yml -f compose.localstack.yml \
   --env-file .env.production up -d --build
 ```
+
+The LocalStack override serves the dashboard and API over HTTP at
+`http://localhost:5174`; the production Compose file continues to expose the TLS gateway
+on ports 80 and 443.
 
 Individual events are capped at 240,000 bytes so the encoded payload and SNS message
 attributes remain below the AWS 256 KiB publish limit. Bulk and NDJSON endpoints keep their
