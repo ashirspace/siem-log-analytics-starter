@@ -4,6 +4,7 @@ import { createLogger } from '@siem/logger';
 import { config as loadEnv } from 'dotenv';
 import { eq } from 'drizzle-orm';
 import { getDb, schema } from './client.js';
+import { getMissingSeedEnvVars } from './seed-helpers.js';
 
 loadEnv({ path: fileURLToPath(new URL('../../../.env', import.meta.url)) });
 
@@ -15,12 +16,7 @@ const adminPassword = process.env.SEED_ADMIN_PASSWORD;
 const adminDisplayName = process.env.SEED_ADMIN_DISPLAY_NAME;
 
 async function main(): Promise<void> {
-  const missing = [
-    ['SEED_TENANT_NAME', tenantName],
-    ['SEED_ADMIN_EMAIL', adminEmail],
-    ['SEED_ADMIN_PASSWORD', adminPassword],
-    ['SEED_ADMIN_DISPLAY_NAME', adminDisplayName]
-  ].filter(([, value]) => !value).map(([name]) => name);
+  const missing = getMissingSeedEnvVars({ tenantName, adminEmail, adminPassword, adminDisplayName });
   if (missing.length > 0) {
     throw new Error(`Missing required seed configuration: ${missing.join(', ')}`);
   }
